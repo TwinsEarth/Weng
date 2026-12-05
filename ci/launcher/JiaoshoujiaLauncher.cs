@@ -20,6 +20,8 @@ using System.Windows.Forms;
 internal static class JiaoshoujiaLauncher
 {
     private const string ProductName = "脚手架+";
+    // electron-builder derives the executable name from the ASCII product name.
+    private const string ExeName = "JiaoshoujiaPlus";
     private const int HeapMinGB = 1;
     private const int HeapMaxGB = 16;
     private const int ArchiveMinGB = 16;
@@ -280,8 +282,8 @@ internal static class JiaoshoujiaLauncher
     private static void BrowseExecutable()
     {
         OpenFileDialog dialog = new OpenFileDialog();
-        dialog.Filter = "脚手架+ (脚手架+.exe)|脚手架+.exe|可执行文件 (*.exe)|*.exe";
-        dialog.Title = "选择 脚手架+.exe";
+        dialog.Filter = "脚手架+ (" + ExeName + ".exe)|" + ExeName + ".exe|可执行文件 (*.exe)|*.exe";
+        dialog.Title = "选择 " + ExeName + ".exe";
         if (dialog.ShowDialog() == DialogResult.OK) pathBox.Text = dialog.FileName;
     }
 
@@ -361,10 +363,13 @@ internal static class JiaoshoujiaLauncher
         if (!string.IsNullOrEmpty(configured) && File.Exists(configured)) return configured;
         string[] candidates = new string[]
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ProductName, ProductName + ".exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), ProductName, ProductName + ".exe"),
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ProductName + ".exe"),
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ProductName + ".exe")
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", ProductName, ExeName + ".exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", ExeName, ExeName + ".exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ProductName, ExeName + ".exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ExeName, ExeName + ".exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), ProductName, ExeName + ".exe"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ExeName + ".exe"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ExeName + ".exe")
         };
         for (int i = 0; i < candidates.Length; i++)
         {

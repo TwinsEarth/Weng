@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a301..a0ee921b 100644
+index 3478a301..152cff7e 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
 @@ -119,11 +119,13 @@ export function createElectronBuilderConfig(
@@ -7,7 +7,7 @@ index 3478a301..a0ee921b 100644
        ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
      },
 -    productName: 'DeepSeek Harness',
-+    productName: '脚手架+',
++    productName: 'JiaoshoujiaPlus',
      // The default copyright uses author.name; this line names the product instead.
      copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
      // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
@@ -30,24 +30,24 @@ index 3478a301..a0ee921b 100644
      mac: {
        icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
        category: 'public.app-category.developer-tools',
-@@ -257,6 +264,9 @@ export function createElectronBuilderConfig(
+@@ -257,6 +264,11 @@ export function createElectronBuilderConfig(
          signingHashAlgorithms: ['sha256'],
        },
        target: ['nsis'],
 +      // 脚手架+ needs SeDebugPrivilege-class access for cross-process suspend /
-+      // resume, so both the app and the installer declare administrator.
++      // resume, so the app declares administrator. The NSIS installer stays
++      // per-user because the upstream custom installer explicitly rejects an
++      // all-users install and drives the multi-user macros itself.
 +      requestedExecutionLevel: 'requireAdministrator',
      },
      linux: {
        category: 'Development',
-@@ -268,8 +278,8 @@ export function createElectronBuilderConfig(
+@@ -268,8 +280,6 @@ export function createElectronBuilderConfig(
        uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
        include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
        oneClick: false,
 -      perMachine: false,
 -      allowElevation: false,
-+      perMachine: true,
-+      allowElevation: true,
        allowToChangeInstallationDirectory: false,
        installerLanguages: readInstallerLocales().map(locale => locale.id),
        differentialPackage: true,
