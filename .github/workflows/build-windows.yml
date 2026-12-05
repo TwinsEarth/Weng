@@ -1,0 +1,124 @@
+name: 脚手架+ Windows 安装包
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ci/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    name: Build unsigned NSIS installer
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      CI: '1'
+      DSH_DESKTOP_UNSIGNED: '1'
+      DSH_DESKTOP_APP_ID: com.twintsearth.jiaoshoujiaplus
+      DSH_DESKTOP_TARGET_PLATFORM: win32
+      DSH_DESKTOP_TARGET_ARCH: x64
+
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Fetch deepseek-harness at pinned commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = '841f76d3c51966375ebed9b25512ebce4ac02079'
+          git init src
+          git -C src remote add origin https://github.com/deepseek-ai/deepseek-harness.git
+          git -C src fetch --depth 1 origin $sha
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host 'Shallow fetch by SHA failed; falling back to full fetch.'
+            git -C src fetch origin
+            git -C src checkout --detach $sha
+          } else {
+            git -C src checkout --detach FETCH_HEAD
+          }
+          git -C src rev-parse HEAD
+
+      - name: Apply 脚手架+ branding patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git -C src apply --verbose ci/patches/0001-jiaoshoujia-plus-branding.patch
+          New-Item -ItemType Directory -Force src/apps/desktop/launcher | Out-Null
+          Copy-Item ci/launcher/JiaoshoujiaLauncher.cs src/apps/desktop/launcher/JiaoshoujiaLauncher.cs
+          Copy-Item ci/env.windows src/apps/desktop/.env.windows
+          git -C src status --porcelain
+
+      - name: Compile launcher (WinForms, x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "csc not found: $csc" }
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ `
+            /out:src\apps\desktop\launcher\JiaoshoujiaLauncher.exe `
+            src\apps\desktop\launcher\JiaoshoujiaLauncher.cs `
+            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
+          if ($LASTEXITCODE -ne 0) { throw "launcher compile failed: $LASTEXITCODE" }
+          Get-Item src\apps\desktop\launcher\JiaoshoujiaLauncher.exe | Select-Object Length
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: src/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: src
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "pnpm install failed: $LASTEXITCODE" }
+
+      - name: Build and package unsigned
+        working-directory: src
+        shell: pwsh
+        run: |
+          pnpm run package:desktop:win:x64:unsigned
+          if ($LASTEXITCODE -ne 0) { throw "package failed: $LASTEXITCODE" }
+
+      - name: Collect installer
+        if: always()
+        shell: pwsh
+        run: |
+          $root = 'src/apps/desktop/.desktop-build/targets/win-x64'
+          if (Test-Path $root) {
+            Get-ChildItem -Path $root -Recurse -Filter *.exe |
+              Select-Object FullName, Length | Format-Table -AutoSize
+          }
+
+      - name: Upload installer
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jiaoshoujia-plus-1.0.0-win-x64-unsigned
+          path: src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload packaging journal on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaging-journal
+          path: |
+            src/apps/desktop/.desktop-build/packaging-runs/**/events.jsonl
+            src/apps/desktop/.desktop-build/targets/win-x64/**/events.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
