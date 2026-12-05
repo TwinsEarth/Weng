@@ -1,21 +1,8 @@
-diff --git a/apps/desktop/package.json b/apps/desktop/package.json
-index ef7d6e27..6899bdee 100644
---- a/apps/desktop/package.json
-+++ b/apps/desktop/package.json
-@@ -1,7 +1,7 @@
- {
-   "name": "@deepseek-ai/dsh-desktop",
-   "description": "Electron desktop shell for a bundled dsh runtime and external plugins",
--  "version": "0.2.3-alpha.3",
-+  "version": "1.0.0",
-   "private": true,
-   "license": "MIT",
-   "author": {
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a301..ec9d8e6c 100644
+index 3478a301..a0ee921b 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
-@@ -119,11 +119,11 @@ export function createElectronBuilderConfig(
+@@ -119,11 +119,13 @@ export function createElectronBuilderConfig(
        ...buildVersion === productVersion ? {} : { version: buildVersion },
        ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
      },
@@ -25,11 +12,13 @@ index 3478a301..ec9d8e6c 100644
      copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
      // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
 -    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
-+    artifactName: `jiaoshoujia-plus-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
++    // 脚手架+ product release label stays 1.0.0 while the kernel keeps its
++    // upstream 0.2.3-alpha.3 version; the desktop release check binds those two.
++    artifactName: `jiaoshoujia-plus-1.0.0-\${os}-\${arch}${output.suffix}.\${ext}`,
      directories: { output: output.directory },
      asar: true,
      electronDist: buildPaths.electron,
-@@ -169,6 +169,11 @@ export function createElectronBuilderConfig(
+@@ -169,6 +171,11 @@ export function createElectronBuilderConfig(
        // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
        ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
      ],
@@ -41,7 +30,7 @@ index 3478a301..ec9d8e6c 100644
      mac: {
        icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
        category: 'public.app-category.developer-tools',
-@@ -257,6 +262,9 @@ export function createElectronBuilderConfig(
+@@ -257,6 +264,9 @@ export function createElectronBuilderConfig(
          signingHashAlgorithms: ['sha256'],
        },
        target: ['nsis'],
@@ -51,7 +40,7 @@ index 3478a301..ec9d8e6c 100644
      },
      linux: {
        category: 'Development',
-@@ -268,8 +276,8 @@ export function createElectronBuilderConfig(
+@@ -268,8 +278,8 @@ export function createElectronBuilderConfig(
        uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
        include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
        oneClick: false,
@@ -120,15 +109,3 @@ index c90a1101..6d3c35f7 100644
  let focusPrimaryWindow = (): void => {}
  let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
  let shuttingDown = false
-diff --git a/package.json b/package.json
-index ccc25913..0103f9ec 100644
---- a/package.json
-+++ b/package.json
-@@ -1,6 +1,6 @@
- {
-   "name": "@deepseek-ai/dsh-root",
--  "version": "0.2.3-alpha.3",
-+  "version": "1.0.0",
-   "license": "MIT",
-   "private": true,
-   "type": "module",

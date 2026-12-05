@@ -8,7 +8,8 @@
 
 - 上游：`deepseek-ai/deepseek-harness`，固定提交 `841f76d3c51966375ebed9b25512ebce4ac02079`（Electron 桌面端）。
 - 补丁：`ci/patches/0001-jiaoshoujia-plus-branding.patch`
-  - 产品名 `脚手架+`、版本 `1.0.0`、安装包名 `jiaoshoujia-plus-1.0.0-win-x64-unsigned.exe`
+  - 产品名 `脚手架+`、产品版本 `1.0.0`、安装包名 `jiaoshoujia-plus-1.0.0-win-x64-unsigned.exe`
+  - 内核版本沿用上游 `0.2.3-alpha.3`：官方打包校验强制桌面版版本等于内核 `@deepseek-ai/dsh` 版本，改内核版本会破坏插件兼容与包集校验，因此产品版本只体现在安装包名与展示名上
   - 实例隔离：`JIAOSHOUJIA_INSTANCE_ID` → `%APPDATA%\脚手架+\instances\<id>` 与独立 `DSH_HOME`
   - 堆参数：`JIAOSHOUJIA_HEAP_GB`（1–16）注入主进程 `--max-old-space-size`，Host 进程单独注入
   - 管理员清单：`requestedExecutionLevel = requireAdministrator`
