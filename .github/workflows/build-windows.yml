@@ -48,7 +48,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git -C src apply --verbose ci/patches/0001-jiaoshoujia-plus-branding.patch
+          git -C src apply --verbose ..\ci\patches\0001-jiaoshoujia-plus-branding.patch
+          if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
+          if (-not (Select-String -Path src\apps\desktop\src\main.ts -Pattern 'JIAOSHOUJIA_INSTANCE_ID' -Quiet)) {
+            throw 'branding patch did not reach main.ts'
+          }
           New-Item -ItemType Directory -Force src/apps/desktop/launcher | Out-Null
           Copy-Item ci/launcher/JiaoshoujiaLauncher.cs src/apps/desktop/launcher/JiaoshoujiaLauncher.cs
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
@@ -102,6 +106,19 @@ jobs:
             Get-ChildItem -Path $root -Recurse -Filter *.exe |
               Select-Object FullName, Length | Format-Table -AutoSize
           }
+
+      - name: Verify installer branding
+        if: success()
+        shell: pwsh
+        run: |
+          $dir = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
+          $exe = @(Get-ChildItem -Path $dir -Filter *.exe -ErrorAction Stop)
+          if ($exe.Count -ne 1) { throw "expected exactly one installer, found $($exe.Count)" }
+          if ($exe[0].Name -notlike 'jiaoshoujia-plus-1.0.0-win-x64-unsigned.exe') {
+            throw "unexpected installer name: $($exe[0].Name)"
+          }
+          if ($exe[0].Length -lt 100MB) { throw "installer too small: $($exe[0].Length)" }
+          $exe[0] | Select-Object FullName, Length
 
       - name: Upload installer
         if: success()
