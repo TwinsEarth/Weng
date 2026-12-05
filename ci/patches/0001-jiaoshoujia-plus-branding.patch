@@ -86,13 +86,30 @@ index 3eac2403..fc86d99d 100644
        entry,
        this.runtimeDir,
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index c90a1101..6d3c35f7 100644
+index c90a1101..9fcd6978 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -73,6 +73,32 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+@@ -8,6 +8,7 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
+ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+ import { access, readFile, writeFile } from 'node:fs/promises'
++import { mkdirSync } from 'node:fs'
+ import { join } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ import {
+@@ -73,6 +74,44 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
  import { DesktopTray } from './tray.ts'
  import { DesktopBackgroundNotice } from './background-notice.ts'
  
++// 脚手架+ data root: a standalone client must not share Electron's userData
++// (settings, cache, logs, crash dumps and the single-instance lock) with the
++// official @deepseek-ai/dsh-desktop that may be installed and running alongside.
++const JIAOSHOUJIA_DATA_ROOT = join(app.getPath('appData'), '@Weng-ai', 'dsh-desktop')
++mkdirSync(join(JIAOSHOUJIA_DATA_ROOT, 'Crashpad'), { recursive: true })
++app.setPath('userData', JIAOSHOUJIA_DATA_ROOT)
++app.setPath('sessionData', JIAOSHOUJIA_DATA_ROOT)
++app.setPath('crashDumps', join(JIAOSHOUJIA_DATA_ROOT, 'Crashpad'))
++
 +// 脚手架+ instance isolation: each instance owns a distinct userData directory
 +// (which also scopes Electron's single-instance lock) and a distinct DSH_HOME,
 +// so one installation can run multiple isolated profiles and V8 heaps in parallel.
@@ -101,8 +118,11 @@ index c90a1101..6d3c35f7 100644
 +  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(JIAOSHOUJIA_INSTANCE_ID)) {
 +    throw new Error('JIAOSHOUJIA_INSTANCE_ID must match [A-Za-z0-9][A-Za-z0-9_-]{0,31}')
 +  }
-+  const instanceRoot = join(app.getPath('appData'), '脚手架+', 'instances', JIAOSHOUJIA_INSTANCE_ID)
++  const instanceRoot = join(JIAOSHOUJIA_DATA_ROOT, 'instances', JIAOSHOUJIA_INSTANCE_ID)
++  mkdirSync(join(instanceRoot, 'Crashpad'), { recursive: true })
 +  app.setPath('userData', instanceRoot)
++  app.setPath('sessionData', instanceRoot)
++  app.setPath('crashDumps', join(instanceRoot, 'Crashpad'))
 +  if (process.env.DSH_HOME === undefined || process.env.DSH_HOME === '') {
 +    process.env.DSH_HOME = join(instanceRoot, 'dsh-home')
 +  }
