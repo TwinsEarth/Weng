@@ -1,8 +1,20 @@
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a301..02054ad8 100644
+index 3478a301..1cf62885 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
-@@ -119,11 +119,13 @@ export function createElectronBuilderConfig(
+@@ -82,7 +82,10 @@ export function createElectronBuilderConfig(
+     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+     // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
+     // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
+-    '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*']
++    '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*',
++    // The Windows helper is a self-contained .NET application: its .exe needs the
++    // adjacent .deps.json and .runtimeconfig.json, so the whole native/bin tree stays unpacked.
++    '**/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*']
+   const windowsSigner = packagesWindows && !unsigned
+     ? createWindowsTokenSigner({
+         certificateFile: env.DSH_DESKTOP_WINDOWS_CER_FILE,
+@@ -119,11 +122,13 @@ export function createElectronBuilderConfig(
        ...buildVersion === productVersion ? {} : { version: buildVersion },
        ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
      },
@@ -18,7 +30,7 @@ index 3478a301..02054ad8 100644
      directories: { output: output.directory },
      asar: true,
      electronDist: buildPaths.electron,
-@@ -169,6 +171,11 @@ export function createElectronBuilderConfig(
+@@ -169,6 +174,11 @@ export function createElectronBuilderConfig(
        // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
        ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
      ],
@@ -30,7 +42,7 @@ index 3478a301..02054ad8 100644
      mac: {
        icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
        category: 'public.app-category.developer-tools',
-@@ -257,6 +264,10 @@ export function createElectronBuilderConfig(
+@@ -257,6 +267,10 @@ export function createElectronBuilderConfig(
          signingHashAlgorithms: ['sha256'],
        },
        target: ['nsis'],
@@ -41,7 +53,7 @@ index 3478a301..02054ad8 100644
      },
      linux: {
        category: 'Development',
-@@ -268,8 +279,6 @@ export function createElectronBuilderConfig(
+@@ -268,8 +282,6 @@ export function createElectronBuilderConfig(
        uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
        include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
        oneClick: false,

@@ -83,6 +83,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: src/pnpm-lock.yaml
 
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install dependencies
         working-directory: src
         shell: pwsh
@@ -90,12 +95,39 @@ jobs:
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw "pnpm install failed: $LASTEXITCODE" }
 
+      - name: Build CUA Windows native host
+        working-directory: src
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pnpm --filter @deepseek-ai/dsh-cua-windows run build:native:x64
+          if ($LASTEXITCODE -ne 0) { throw "CUA native build failed: $LASTEXITCODE" }
+          $native = 'packages/experimental/cua-windows/native/bin/win-x64'
+          $exe = Join-Path $native 'dsh-cua-windows.exe'
+          if (-not (Test-Path $exe)) { throw "CUA native host missing: $exe" }
+          Get-ChildItem $native | Measure-Object -Property Length -Sum |
+            Select-Object Count, Sum
+
       - name: Build and package unsigned
         working-directory: src
         shell: pwsh
         run: |
           pnpm run package:desktop:win:x64:unsigned
           if ($LASTEXITCODE -ne 0) { throw "package failed: $LASTEXITCODE" }
+
+      - name: Verify CUA native payload
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $native = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/win-unpacked/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64'
+          $exe = Join-Path $native 'dsh-cua-windows.exe'
+          if (-not (Test-Path $exe)) { throw "packaged CUA host missing: $exe" }
+          if (-not (Test-Path (Join-Path $native 'dsh-cua-windows.deps.json'))) {
+            throw 'packaged CUA host is missing its deps.json'
+          }
+          Get-ChildItem $native | Measure-Object -Property Length -Sum |
+            Select-Object Count, Sum
 
       - name: Collect installer
         if: always()
