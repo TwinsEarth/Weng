@@ -51,6 +51,19 @@ index 3478a301..152cff7e 100644
        allowToChangeInstallationDirectory: false,
        installerLanguages: readInstallerLocales().map(locale => locale.id),
        differentialPackage: true,
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index 6c3c12c8..7e049913 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -15,7 +15,7 @@ const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skip
+ const application = windows ? join(artifacts, 'win-unpacked')
+   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
+ const resources = join(application, windows ? 'resources' : 'Resources')
+-const executable = windows ? join(application, 'DeepSeek Harness.exe') : join(application, 'MacOS', 'DeepSeek Harness')
++const executable = windows ? join(application, 'JiaoshoujiaPlus.exe') : join(application, 'MacOS', 'DeepSeek Harness')
+ const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
+   resolveDesktopPackageTarget(target))
+ if (windows && !values.unsigned) await verifyWindowsCode(application)
 diff --git a/apps/desktop/src/host-process.ts b/apps/desktop/src/host-process.ts
 index 3eac2403..fc86d99d 100644
 --- a/apps/desktop/src/host-process.ts
