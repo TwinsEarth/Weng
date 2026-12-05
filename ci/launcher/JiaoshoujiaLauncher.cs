@@ -30,6 +30,10 @@ internal static class JiaoshoujiaLauncher
     private static readonly string ConfigRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ProductName, "launcher");
     private static readonly string ConfigFile = Path.Combine(ConfigRoot, "instances.tsv");
+    // Keep instance DSH homes under the client's own data root instead of the
+    // old product-name folder; the desktop process uses the same @Weng-ai tree.
+    private static readonly string DataRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "@Weng-ai", "dsh-desktop");
 
     private sealed class Instance
     {
@@ -268,10 +272,10 @@ internal static class JiaoshoujiaLauncher
             start.EnvironmentVariables["JIAOSHOUJIA_INSTANCE_ID"] = item.Name;
             start.EnvironmentVariables["JIAOSHOUJIA_HEAP_GB"] = item.HeapGB.ToString(CultureInfo.InvariantCulture);
             start.EnvironmentVariables["JIAOSHOUJIA_ARCHIVE_GB"] = item.ArchiveGB.ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["DSH_HOME"] = Path.Combine(ConfigRoot, "..", "instances", item.Name, "dsh-home");
+            start.EnvironmentVariables["DSH_HOME"] = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
             Process process = Process.Start(start);
             SetStatus("已启动实例 " + item.Name + "（PID " + (process == null ? "?" : process.Id.ToString()) +
-                "）。Windows 会按应用清单弹出 UAC，授予管理员后三态冻结才可用。");
+                "）。默认以普通权限运行；三态冻结需手动以管理员身份启动。");
         }
         catch (Exception error)
         {

@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a301..152cff7e 100644
+index 3478a301..02054ad8 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
 @@ -119,11 +119,13 @@ export function createElectronBuilderConfig(
@@ -30,19 +30,18 @@ index 3478a301..152cff7e 100644
      mac: {
        icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
        category: 'public.app-category.developer-tools',
-@@ -257,6 +264,11 @@ export function createElectronBuilderConfig(
+@@ -257,6 +264,10 @@ export function createElectronBuilderConfig(
          signingHashAlgorithms: ['sha256'],
        },
        target: ['nsis'],
-+      // 脚手架+ needs SeDebugPrivilege-class access for cross-process suspend /
-+      // resume, so the app declares administrator. The NSIS installer stays
-+      // per-user because the upstream custom installer explicitly rejects an
-+      // all-users install and drives the multi-user macros itself.
-+      requestedExecutionLevel: 'requireAdministrator',
++      // 脚手架+ runs as a normal user by default. Electron requires the Chromium
++      // sandbox, which is incompatible with an elevated primary process; keeping
++      // the manifest asInvoker lets Windows start the client without UAC.
++      requestedExecutionLevel: 'asInvoker',
      },
      linux: {
        category: 'Development',
-@@ -268,8 +280,6 @@ export function createElectronBuilderConfig(
+@@ -268,8 +279,6 @@ export function createElectronBuilderConfig(
        uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
        include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
        oneClick: false,
@@ -86,7 +85,7 @@ index 3eac2403..fc86d99d 100644
        entry,
        this.runtimeDir,
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index c90a1101..9fcd6978 100644
+index c90a1101..17f7c10a 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
 @@ -8,6 +8,7 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
@@ -97,7 +96,7 @@ index c90a1101..9fcd6978 100644
  import { join } from 'node:path'
  import { fileURLToPath } from 'node:url'
  import {
-@@ -73,6 +74,44 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+@@ -73,6 +74,48 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
  import { DesktopTray } from './tray.ts'
  import { DesktopBackgroundNotice } from './background-notice.ts'
  
@@ -126,6 +125,10 @@ index c90a1101..9fcd6978 100644
 +  if (process.env.DSH_HOME === undefined || process.env.DSH_HOME === '') {
 +    process.env.DSH_HOME = join(instanceRoot, 'dsh-home')
 +  }
++} else if (process.env.DSH_HOME === undefined || process.env.DSH_HOME === '') {
++  // Default launches belong to the same @Weng-ai data root as userData; do not
++  // fall back to ~/.dsh and mix Harness state with other installations.
++  process.env.DSH_HOME = join(JIAOSHOUJIA_DATA_ROOT, 'dsh-home')
 +}
 +
 +// Heap budget is the per-instance V8 old space. The launcher also passes the
