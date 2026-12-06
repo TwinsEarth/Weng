@@ -50,12 +50,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git -C src apply --verbose ..\ci\patches\0001-jiaoshoujia-plus-branding.patch
           if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
+          git -C src apply --verbose ..\ci\patches\0002-v1.2.3-naming.patch
+          if ($LASTEXITCODE -ne 0) { throw "v1.2.3 naming patch failed: $LASTEXITCODE" }
+          git -C src apply --verbose ..\ci\patches\0003-bundled-fang-plugin.patch
+          if ($LASTEXITCODE -ne 0) { throw "bundled plugin patch failed: $LASTEXITCODE" }
           if (-not (Select-String -Path src\apps\desktop\src\main.ts -Pattern 'JIAOSHOUJIA_INSTANCE_ID' -Quiet)) {
             throw 'branding patch did not reach main.ts'
           }
           New-Item -ItemType Directory -Force src/apps/desktop/launcher | Out-Null
           Copy-Item ci/launcher/JiaoshoujiaLauncher.cs src/apps/desktop/launcher/JiaoshoujiaLauncher.cs
           Copy-Item 'ci/launcher/性能模式—启动器.ico' 'src/apps/desktop/launcher/性能模式—启动器.ico'
+          tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
+          tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
 
@@ -69,7 +75,7 @@ jobs:
             /out:'src\apps\desktop\launcher\性能模式—启动器.exe' `
             /win32icon:'src\apps\desktop\launcher\性能模式—启动器.ico' `
             src\apps\desktop\launcher\JiaoshoujiaLauncher.cs `
-            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
+            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll
           if ($LASTEXITCODE -ne 0) { throw "launcher compile failed: $LASTEXITCODE" }
           Get-Item 'src\apps\desktop\launcher\性能模式—启动器.exe' | Select-Object Name, Length
 
@@ -148,11 +154,11 @@ jobs:
           $dir = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
           $exe = @(Get-ChildItem -Path $dir -Filter *.exe -ErrorAction Stop)
           if ($exe.Count -ne 1) { throw "expected exactly one installer, found $($exe.Count)" }
-          if ($exe[0].Name -notlike 'jiaoshoujia-plus-1.1.1-win-x64-unsigned.exe') {
+          if ($exe[0].Name -notlike '脚手架Plus-1.2.3-win-x64-unsigned.exe') {
             throw "unexpected installer name: $($exe[0].Name)"
           }
           if ($exe[0].Length -lt 100MB) { throw "installer too small: $($exe[0].Length)" }
-          $appExe = Join-Path $dir 'win-unpacked\脚手架+.exe'
+          $appExe = Join-Path $dir 'win-unpacked\DeepSeek Harness.exe'
           if (-not (Test-Path -LiteralPath $appExe)) { throw "main executable missing: $appExe" }
           $launcherExe = Join-Path (Split-Path -LiteralPath $appExe) '性能模式—启动器.exe'
           if (-not (Test-Path -LiteralPath $launcherExe)) { throw "launcher missing: $launcherExe" }
@@ -163,7 +169,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: jiaoshoujia-plus-1.1.1-win-x64-unsigned
+          name: 脚手架Plus-1.2.3-win-x64-unsigned
           path: src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/*.exe
           if-no-files-found: error
           retention-days: 14

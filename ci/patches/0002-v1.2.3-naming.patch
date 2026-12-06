@@ -1,0 +1,70 @@
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 5b32c3b..719726c 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -119,16 +119,23 @@ export function createElectronBuilderConfig(
+       dshDesktopAppId: appId,
+       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
+-      ...buildVersion === productVersion ? {} : { version: buildVersion },
++      // Weng release label, independent from the upstream kernel version. The
++      // packaged desktop app reports 1.2.3 in About/installer metadata while the
++      // runtime tree keeps 0.2.3-alpha.3 for plugin compatibility checks.
++      version: '1.2.3',
+       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
+     },
+     productName: '脚手架+',
++    // Keep the upstream executable name. dsh.cmd, the launcher's default
++    // instance path and external tooling all resolve DeepSeek Harness.exe;
++    // renaming only the product left those callers pointing at a missing file.
++    executableName: 'DeepSeek Harness',
+     // The default copyright uses author.name; this line names the product instead.
+     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+-    // 脚手架+ product release label stays 1.1.1 while the kernel keeps its
+-    // upstream 0.2.3-alpha.3 version; the desktop release check binds those two.
+-    artifactName: `jiaoshoujia-plus-1.1.1-\${os}-\${arch}${output.suffix}.\${ext}`,
++    // 脚手架Plus is the release label; the kernel keeps its upstream
++    // 0.2.3-alpha.3 version for plugin compatibility.
++    artifactName: `脚手架Plus-1.2.3-\${os}-\${arch}${output.suffix}.\${ext}`,
+     directories: { output: output.directory },
+     asar: true,
+     electronDist: buildPaths.electron,
+@@ -173,9 +180,13 @@ export function createElectronBuilderConfig(
+       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
+       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
+       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
++      // Weng: ship the Fang client bundle beside the app; the desktop profile
++      // installer copies it into the instance profile and registers the bundle.
++      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../fang-plugin', import.meta.url)), to: 'fang-plugin' }] : []),
++      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../fang-web-entry', import.meta.url)), to: 'fang-web-entry' }] : []),
+     ],
+     // 脚手架+ Launcher: instance isolation and heap/archive settings live beside
+-    // the app so it can start 脚手架+.exe with the matching environment.
++    // the app so it can start DeepSeek Harness.exe with the matching environment.
+     extraFiles: packagesWindows
+       ? [{ from: fileURLToPath(new URL('../launcher/性能模式—启动器.exe', import.meta.url)), to: '性能模式—启动器.exe' }]
+       : [],
+@@ -277,7 +288,8 @@ export function createElectronBuilderConfig(
+       target: ['AppImage'],
+     },
+     nsis: {
+-      uninstallDisplayName: '${productName}',
++      uninstallDisplayName: '脚手架Plus',
++      shortcutName: '脚手架Plus',
+       installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index 9833247..6c3c12c 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -15,7 +15,7 @@ const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skip
+ const application = windows ? join(artifacts, 'win-unpacked')
+   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
+ const resources = join(application, windows ? 'resources' : 'Resources')
+-const executable = windows ? join(application, '脚手架+.exe') : join(application, 'MacOS', 'DeepSeek Harness')
++const executable = windows ? join(application, 'DeepSeek Harness.exe') : join(application, 'MacOS', 'DeepSeek Harness')
+ const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
+   resolveDesktopPackageTarget(target))
+ if (windows && !values.unsigned) await verifyWindowsCode(application)

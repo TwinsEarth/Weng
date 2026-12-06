@@ -1,0 +1,101 @@
+diff --git a/apps/desktop/src/project-manager.ts b/apps/desktop/src/project-manager.ts
+index 9e96b91..4fa489b 100644
+--- a/apps/desktop/src/project-manager.ts
++++ b/apps/desktop/src/project-manager.ts
+@@ -1,6 +1,7 @@
+ /** Desktop profile initialization and native recovery. */
+ 
+ import {
++  cpSync,
+   existsSync,
+   fsyncSync,
+   lstatSync,
+@@ -9,6 +10,7 @@ import {
+   realpathSync,
+   closeSync,
+   readFileSync,
++  rmSync,
+   unlinkSync,
+   writeFileSync,
+   writeSync,
+@@ -28,6 +30,11 @@ import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-offici
+ const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
+ const DSH_PACKAGE = '@deepseek-ai/dsh'
+ const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
++const BUNDLED_FANG_PLUGIN = '@twinsearth/fang-dsh-plugin'
++const BUNDLED_FANG_RESOURCE = 'fang-plugin'
++const BUNDLED_FANG_ENTRY = '@twinsearth/dsh-fang-web-entry'
++const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'
++type ProfileManifest = { dsh?: { profile?: { bundles?: string[] } } }
+ const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
+ const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
+ function writeJson(path: string, value: unknown): void {
+@@ -85,6 +92,7 @@ export class DesktopProjectManager {
+       readDesktopRuntime(this.runtime.dsh)
+       migrateProfileSettings(this.paths.profile)
+       createPluginProfile(this.paths.profile)
++      installBundledFangPlugin(this.paths.profile)
+       removeLinkProjections(this.paths.profile)
+     })
+   }
+@@ -169,6 +177,60 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
+   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
+ }
+ 
++/**
++ * Copy one bundled package into the profile's hoisted node_modules. Returns
++ * false when the resource is absent so callers can treat older recipes as
++ * no-ops instead of failing the desktop boot.
++ */
++function installResourceBundle(
++  resourcesPath: string,
++  projectDir: string,
++  resourceName: string,
++  packageName: string,
++): boolean {
++  const source = join(resourcesPath, resourceName)
++  if (!existsSync(join(source, 'package.json'))) return false
++  const target = join(projectDir, 'node_modules', ...packageName.split('/'))
++  let sourceVersion = ''
++  let targetVersion = ''
++  try {
++    sourceVersion = String((JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')) as { version?: unknown }).version ?? '')
++  } catch { /* treat an unreadable source as absent */ }
++  try {
++    targetVersion = String((JSON.parse(readFileSync(join(target, 'package.json'), 'utf8')) as { version?: unknown }).version ?? '')
++  } catch { /* target is absent or unreadable */ }
++  if (sourceVersion !== '' && sourceVersion !== targetVersion) {
++    rmSync(target, { recursive: true, force: true })
++    mkdirSync(join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1)), { recursive: true })
++    cpSync(source, target, { recursive: true })
++  }
++  return true
++}
++
++/**
++ * Install the Fang bundle shipped beside the app and register it in the desktop
++ * profile. The bundle is copied rather than linked because the profile is
++ * user-writable and survives app upgrades; the version check makes this a
++ * no-op after the first launch of a given build.
++ */
++export function installBundledFangPlugin(projectDir: string): void {
++  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
++  if (resourcesPath === undefined || resourcesPath === '') return
++  if (!installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_RESOURCE, BUNDLED_FANG_PLUGIN)) return
++  installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_ENTRY_RESOURCE, BUNDLED_FANG_ENTRY)
++  const manifestPath = join(projectDir, 'package.json')
++  let manifest: ProfileManifest
++  try {
++    manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ProfileManifest
++  } catch {
++    return
++  }
++  const bundles = manifest.dsh?.profile?.bundles
++  if (!Array.isArray(bundles) || bundles.includes(BUNDLED_FANG_PLUGIN)) return
++  bundles.push(BUNDLED_FANG_PLUGIN)
++  writeJson(manifestPath, manifest)
++}
++
+ /** Create the first external plugin profile without running a package manager. */
+ export function createPluginProfile(projectDir: string): void {
+   initProfile(projectDir, WEB_PROFILE.bundles)

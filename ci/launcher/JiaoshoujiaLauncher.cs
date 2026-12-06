@@ -1,8 +1,8 @@
-// 脚手架+ v1.1.1 Launcher
+// 脚手架+ v1.2.3 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
-//     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
+//     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll
 //
 // Responsibilities:
 // - one row per isolated instance (userData + DSH_HOME + V8 heap + archive target)
@@ -15,6 +15,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
+using System.Management;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -25,14 +26,14 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyFileVersion("1.2.3.0")]
 
 internal static class JiaoshoujiaLauncher
 {
     private const string ProductName = "脚手架+";
-    // electron-builder uses the Unicode product name for the installed executable.
-    private const string ExeName = "脚手架+";
+    // The installer keeps the upstream executable filename; product branding lives in productName.
+    private const string ExeName = "DeepSeek Harness";
     private const int HeapMinGB = 1;
     private const int HeapMaxGB = 512;
     private const int ArchiveMinGB = 16;
@@ -275,7 +276,7 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new RatioLauncherForm();
-        form.Text = "性能模式—启动器 v1.1.1";
+        form.Text = "性能模式—启动器 v1.2.3";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
         // The approved design (proposal 01) is 1200x800 in 96-DPI units.
@@ -384,7 +385,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.1.1 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.2.3 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -1714,6 +1715,97 @@ internal static class JiaoshoujiaLauncher
         catch { return false; }
     }
 
+    private static int ParentProcessId(int pid)
+    {
+        try
+        {
+            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                "SELECT ParentProcessId FROM Win32_Process WHERE ProcessId=" + pid.ToString(CultureInfo.InvariantCulture)))
+            using (ManagementObjectCollection rows = searcher.Get())
+            {
+                foreach (ManagementBaseObject row in rows)
+                {
+                    object value = row["ParentProcessId"];
+                    if (value != null) return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+                }
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    private static int FindMainProcessId(int bridgePid)
+    {
+        int pid = bridgePid;
+        try
+        {
+            using (Process process = Process.GetProcessById(bridgePid))
+            {
+                if (string.Equals(process.ProcessName, ExeName, StringComparison.OrdinalIgnoreCase))
+                    return bridgePid;
+            }
+        }
+        catch { }
+        for (int depth = 0; depth < 8 && pid > 0; depth++)
+        {
+            int parent = ParentProcessId(pid);
+            if (parent <= 0) break;
+            try
+            {
+                using (Process process = Process.GetProcessById(parent))
+                {
+                    if (string.Equals(process.ProcessName, ExeName, StringComparison.OrdinalIgnoreCase))
+                        return parent;
+                }
+            }
+            catch { }
+            pid = parent;
+        }
+        return 0;
+    }
+
+    private static bool StopProcessTree(int pid, int timeoutMs)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            string taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+            ProcessStartInfo stop = new ProcessStartInfo(taskkill,
+                "/PID " + pid.ToString(CultureInfo.InvariantCulture) + " /T /F");
+            stop.UseShellExecute = false;
+            stop.CreateNoWindow = true;
+            using (Process process = Process.Start(stop))
+            {
+                if (process != null && !process.WaitForExit(timeoutMs))
+                {
+                    try { process.Kill(); } catch { }
+                }
+            }
+            int waited = 0;
+            while (waited < timeoutMs)
+            {
+                if (!ProcessAlive(pid)) return true;
+                System.Threading.Thread.Sleep(200);
+                waited += 200;
+            }
+            return !ProcessAlive(pid);
+        }
+        catch { return false; }
+    }
+
+    private static LauncherBridge WaitForBridge(string instanceName, int timeoutMs)
+    {
+        int waited = 0;
+        while (waited < timeoutMs)
+        {
+            LauncherBridge bridge = ReadBridge(instanceName);
+            if (bridge != null) return bridge;
+            System.Threading.Thread.Sleep(500);
+            waited += 500;
+        }
+        return null;
+    }
+
     private static string JsonString(string json, string key)
     {
         if (string.IsNullOrEmpty(json)) return "";
@@ -1780,13 +1872,18 @@ internal static class JiaoshoujiaLauncher
         LauncherBridge bridge = ReadBridge(item.Name);
         if (bridge == null)
         {
-            modeStatusLabel.Text = "未检测到运行中的客户端；请先启动所选实例，再切换运行模式。";
+            item.Mode = NormalizeMode(mode);
+            SaveInstances();
+            UpdateInstanceRow(item);
+            ApplyModeButtons(item.Mode);
+            modeStatusLabel.Text = "已设置「" + ModeLabel(mode) + "」；启动所选实例后生效。";
             return;
         }
         modeBusy = true;
         ApplyModeButtons(item.Mode);
         modeStatusLabel.Text = "正在切换到「" + ModeLabel(mode) + "」…";
         string instanceName = item.Name;
+        int bridgePid = bridge.Pid;
         System.Threading.ThreadPool.QueueUserWorkItem(delegate
         {
             int status;
@@ -1795,15 +1892,14 @@ internal static class JiaoshoujiaLauncher
             if (mainForm == null || mainForm.IsDisposed) return;
             try
             {
-                mainForm.BeginInvoke(new Action(delegate { FinishModeSwitch(instanceName, mode, json, status); }));
+                mainForm.BeginInvoke(new Action(delegate { FinishModeSwitch(instanceName, mode, json, status, bridgePid); }));
             }
             catch { modeBusy = false; }
         });
     }
 
-    private static void FinishModeSwitch(string instanceName, string target, string json, int status)
+    private static void FinishModeSwitch(string instanceName, string target, string json, int status, int bridgePid)
     {
-        modeBusy = false;
         string error = JsonString(json, "error");
         if (status >= 200 && status < 300 && string.IsNullOrEmpty(error))
         {
@@ -1815,10 +1911,15 @@ internal static class JiaoshoujiaLauncher
                 UpdateInstanceRow(item);
                 ApplyModeButtons(item.Mode);
             }
-            modeStatusLabel.Text = "已切换到「" + ModeLabel(target) + "」；客户端右下角按钮会按真实状态更新。";
-            SetStatus("模式切换完成：" + ModeLabel(target) + "。");
+            modeStatusLabel.Text = "已切换到「" + ModeLabel(target) + "」，正在重启主程序…";
+            SetStatus("模式切换完成，正在重启主程序：" + ModeLabel(target) + "。");
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                RestartForMode(instanceName, target, bridgePid);
+            });
             return;
         }
+        modeBusy = false;
         if (error == "administrator-required")
             modeStatusLabel.Text = "切换失败：需要以管理员身份启动客户端（休眠/性能模式需要管理员）。";
         else if (error == "helper-unavailable")
@@ -1828,6 +1929,57 @@ internal static class JiaoshoujiaLauncher
         else
             modeStatusLabel.Text = "切换失败：HTTP " + status.ToString(CultureInfo.InvariantCulture);
         ApplyModeButtons(Find(instanceName) == null ? "standard" : Find(instanceName).Mode);
+    }
+
+    private static void RestartForMode(string instanceName, string target, int bridgePid)
+    {
+        string error = null;
+        try
+        {
+            int mainPid = FindMainProcessId(bridgePid);
+            if (mainPid <= 0) throw new InvalidOperationException("找不到主程序进程，无法重启。");
+            if (!StopProcessTree(mainPid, 15000)) throw new InvalidOperationException("停止主程序超时。");
+            System.Threading.Thread.Sleep(800);
+            Instance item = Find(instanceName);
+            if (item == null) throw new InvalidOperationException("实例配置已被删除。");
+            Process started = StartInstance(item);
+            if (started == null) throw new InvalidOperationException("无法启动主程序。");
+            LauncherBridge bridge = WaitForBridge(instanceName, 45000);
+            if (bridge == null) throw new InvalidOperationException("主程序重启后未在 45 秒内就绪。");
+            int status;
+            string json = HttpJson("POST", bridge.Origin + "/fang/api/dsh-mode", bridge.Token,
+                "{\"mode\":\"" + NormalizeMode(target) + "\"}", out status);
+            string modeError = JsonString(json, "error");
+            if (status < 200 || status >= 300 || !string.IsNullOrEmpty(modeError))
+                throw new InvalidOperationException("重启后重新应用模式失败：" +
+                    (string.IsNullOrEmpty(modeError) ? "HTTP " + status.ToString(CultureInfo.InvariantCulture) : modeError));
+        }
+        catch (Exception failure)
+        {
+            error = failure.Message;
+        }
+        if (mainForm == null || mainForm.IsDisposed) return;
+        try
+        {
+            mainForm.BeginInvoke(new Action(delegate { FinishRestart(instanceName, target, error); }));
+        }
+        catch { modeBusy = false; }
+    }
+
+    private static void FinishRestart(string instanceName, string target, string error)
+    {
+        modeBusy = false;
+        Instance item = Find(instanceName);
+        if (item != null) ApplyModeButtons(item.Mode);
+        if (string.IsNullOrEmpty(error))
+        {
+            modeStatusLabel.Text = "已切换到「" + ModeLabel(target) + "」并重启主程序；右下角按钮会按真实状态更新。";
+            SetStatus("模式切换完成并已重启主程序：" + ModeLabel(target) + "。");
+            SyncModeStatus();
+            return;
+        }
+        modeStatusLabel.Text = "模式已切换，但重启主程序失败：" + error + "；请手动重启客户端。";
+        SetStatus("模式已切换，但重启失败：" + error);
     }
 
     private static void SyncModeStatus()
@@ -1990,25 +2142,15 @@ internal static class JiaoshoujiaLauncher
         string exe = ResolveExecutable(item.ExecutablePath);
         if (exe == null)
         {
-            MessageBox.Show("找不到 脚手架+ 可执行文件。请在右侧选择安装目录下的 脚手架+.exe。", ProductName,
+            MessageBox.Show("找不到 " + ExeName + " 可执行文件。请在右侧选择安装目录下的 " + ExeName + ".exe。", ProductName,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        if (!ProbeHeap()) return;
+        item.HeapGB = Decimal.ToInt32(heapBox.Value);
         try
         {
-            ProcessStartInfo start = new ProcessStartInfo(exe);
-            start.UseShellExecute = false;
-            if (!ProbeHeap()) return;
-            item.HeapGB = Decimal.ToInt32(heapBox.Value);
-            start.Arguments = "--js-flags=--max-old-space-size=" + (item.HeapGB * 1024).ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["JIAOSHOUJIA_INSTANCE_ID"] = item.Name;
-            start.EnvironmentVariables["JIAOSHOUJIA_HEAP_GB"] = item.HeapGB.ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB"] = measuredHeapMaxGB.ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["JIAOSHOUJIA_MODE"] = item.Mode;
-            start.EnvironmentVariables["JIAOSHOUJIA_AVAILABLE_PHYSICAL_GB"] = availablePhysicalGB.ToString("0.##", CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["JIAOSHOUJIA_ARCHIVE_GB"] = item.ArchiveGB.ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables["DSH_HOME"] = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
-            Process process = Process.Start(start);
+            Process process = StartInstance(item);
             SetStatus("已启动实例 " + item.Name + "（PID " + (process == null ? "?" : process.Id.ToString()) +
                 "）。默认以普通权限运行；三态冻结需手动以管理员身份启动。");
         }
@@ -2016,6 +2158,23 @@ internal static class JiaoshoujiaLauncher
         {
             MessageBox.Show("启动失败：" + error.Message, ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private static Process StartInstance(Instance item)
+    {
+        string exe = ResolveExecutable(item.ExecutablePath);
+        if (exe == null) throw new InvalidOperationException("找不到 " + ExeName + ".exe。");
+        ProcessStartInfo start = new ProcessStartInfo(exe);
+        start.UseShellExecute = false;
+        start.Arguments = "--js-flags=--max-old-space-size=" + (item.HeapGB * 1024).ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_INSTANCE_ID"] = item.Name;
+        start.EnvironmentVariables["JIAOSHOUJIA_HEAP_GB"] = item.HeapGB.ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB"] = (measuredHeapMaxGB > 0 ? measuredHeapMaxGB : item.HeapGB).ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_MODE"] = item.Mode;
+        start.EnvironmentVariables["JIAOSHOUJIA_AVAILABLE_PHYSICAL_GB"] = availablePhysicalGB.ToString("0.##", CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_ARCHIVE_GB"] = item.ArchiveGB.ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["DSH_HOME"] = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
+        return Process.Start(start);
     }
 
     private static void BrowseExecutable()
@@ -2042,7 +2201,7 @@ internal static class JiaoshoujiaLauncher
         string exe = ResolveExecutable(pathBox.Text);
         if (exe == null)
         {
-            MessageBox.Show("请先选择 脚手架+.exe，才能探测它真实授予的堆上限。", ProductName,
+            MessageBox.Show("请先选择 " + ExeName + ".exe，才能探测它真实授予的堆上限。", ProductName,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
