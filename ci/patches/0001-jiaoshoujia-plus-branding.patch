@@ -27239,9 +27239,9 @@ index 3478a301..cabbd657 100644
      copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
      // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
 -    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
-+    // 脚手架+ product release label stays 1.0.1 while the kernel keeps its
++    // 脚手架+ product release label stays 1.1.1 while the kernel keeps its
 +    // upstream 0.2.3-alpha.3 version; the desktop release check binds those two.
-+    artifactName: `jiaoshoujia-plus-1.0.1-\${os}-\${arch}${output.suffix}.\${ext}`,
++    artifactName: `jiaoshoujia-plus-1.1.1-\${os}-\${arch}${output.suffix}.\${ext}`,
      directories: { output: output.directory },
      asar: true,
      electronDist: buildPaths.electron,
