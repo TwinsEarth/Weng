@@ -2229,9 +2229,20 @@ internal static class JiaoshoujiaLauncher
         Instance existing = Find(name);
         if (existing == null)
         {
-            existing = new Instance();
-            existing.Name = name;
-            Instances.Add(existing);
+            Instance selected = list.SelectedItems.Count == 0 ? null : (Instance)list.SelectedItems[0].Tag;
+            if (selected != null && !string.Equals(selected.Name, "main", StringComparison.OrdinalIgnoreCase))
+            {
+                // Renaming the instance created by the New button should update
+                // that row instead of adding a duplicate.
+                selected.Name = name;
+                existing = selected;
+            }
+            else
+            {
+                existing = new Instance();
+                existing.Name = name;
+                Instances.Add(existing);
+            }
         }
         existing.HeapGB = Decimal.ToInt32(heapBox.Value);
         existing.ArchiveGB = Decimal.ToInt32(archiveBox.Value);
