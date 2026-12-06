@@ -84,8 +84,9 @@ jobs:
           test -n "$dmg"
           test "$(basename "$dmg")" = '脚手架Plus-1.2.3-mac-arm64-unsigned.dmg'
           test "$(stat -f%z "$dmg")" -gt 100000000
-          app=$(find "$root/mac-arm64" -maxdepth 1 -name '*.app' -print -quit)
+          app=$(find "$root/unsigned-artifacts" -maxdepth 2 -name '*.app' -print -quit)
           test -n "$app"
+          echo "app=$app"
           test -x "$app/Contents/MacOS/DeepSeek Harness"
           file "$app/Contents/MacOS/DeepSeek Harness" | grep -q 'arm64'
           hdiutil verify "$dmg"
