@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --canvas:#F2F3F7; --surface:#FFFFFF; --line:#E4E6EE; --ink:#1B1E27;
+    --muted:#8A8F9C; --faint:#A0A5B0; --accent:#6366F1; --accent-soft:#EEF0FE;
+    --side:#15171C; --side-text:#E7E9EE; --side-sub:#8A8F9C; --title:#0B0D10;
+    --danger:#DC2626; --green:#22C55E;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--title); color:var(--ink); overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .titlebar{
+    height:44px; display:flex; align-items:center; justify-content:space-between;
+    padding:0 18px 0 82px; background:var(--title); color:#C7CBD4;
+    font-size:12px; letter-spacing:.2px; user-select:none;
+  }
+  .titlebar .tb-left{display:flex;align-items:center;gap:8px}
+  .tb-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.18)}
+  .tb-version{color:#6E7482;font-variant-numeric:tabular-nums}
+  .app{height:calc(100vh - 44px);display:flex;background:var(--canvas)}
+  .side{
+    width:248px;flex:0 0 248px;background:var(--side);color:var(--side-text);
+    padding:18px 16px 16px;display:flex;flex-direction:column;gap:14px;
+  }
+  .brand{display:flex;align-items:center;gap:11px;padding:2px 2px 8px}
+  .brand-logo{
+    width:38px;height:38px;border-radius:11px;flex:0 0 38px;
+    background:linear-gradient(145deg,#7C7FF5,#5558E8);
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 8px 18px rgba(79,82,220,.28);
+  }
+  .brand-logo svg{width:22px;height:22px;color:#fff}
+  .brand-title{font-size:14px;font-weight:700;line-height:1.2}
+  .brand-sub{font-size:11px;color:var(--side-sub);margin-top:3px;font-variant-numeric:tabular-nums}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;border-radius:8px;
+    color:#B9BDC7;font-size:12.5px;cursor:default;user-select:none;
+  }
+  .nav-item svg{width:15px;height:15px;opacity:.8}
+  .nav-item.active{background:#252832;color:#fff}
+  .nav-item.active svg{opacity:1}
+  .mode-label{font-size:11px;color:var(--side-sub);padding:2px 4px 0;letter-spacing:.3px}
+  .mode-cards{display:flex;flex-direction:column;gap:10px}
+  .mode-card{
+    position:relative;border:1px solid #262A34;border-radius:12px;background:#1B1E25;
+    padding:13px 14px 11px;cursor:pointer;transition:background .15s,border-color .15s,transform .15s;
+    user-select:none;min-height:108px;display:flex;flex-direction:column;justify-content:space-between;
+  }
+  .mode-card:hover{border-color:#343947;background:#20242C}
+  .mode-card.selected{background:linear-gradient(145deg,#6C6FF4,#5659E9);border-color:#777AF7;box-shadow:0 10px 22px rgba(70,73,220,.28)}
+  .mode-card.disabled{opacity:.55;cursor:default}
+  .mode-top{display:flex;align-items:flex-start;justify-content:space-between}
+  .mode-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center}
+  .mode-card.selected .mode-icon{background:rgba(255,255,255,.16)}
+  .mode-icon svg{width:18px;height:18px;color:#DDE0EA}
+  .mode-card.selected .mode-icon svg{color:#fff}
+  .mode-shortcut{font-size:10px;color:#6E7482;letter-spacing:.5px}
+  .mode-card.selected .mode-shortcut{color:rgba(255,255,255,.72)}
+  .mode-name{font-size:13.5px;font-weight:650;margin-top:7px}
+  .mode-detail{font-size:10.5px;color:#8A8F9C;margin-top:3px}
+  .mode-card.selected .mode-detail{color:rgba(255,255,255,.74)}
+  .side-foot{margin-top:auto;font-size:10.5px;line-height:1.55;color:#747A88;padding:0 3px}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{
+    height:62px;flex:0 0 62px;display:flex;align-items:center;gap:16px;padding:0 18px;
+    background:var(--canvas);border-bottom:1px solid #E9EBF2;
+  }
+  .crumb{font-size:12.5px;color:var(--muted);white-space:nowrap}
+  .crumb b{color:var(--ink);font-weight:650}
+  .search{
+    flex:1;max-width:420px;height:34px;border:1px solid var(--line);border-radius:8px;
+    background:var(--surface);padding:0 11px;font-size:12px;color:var(--ink);outline:none;
+  }
+  .search::placeholder{color:var(--faint)}
+  .search:focus{border-color:#C7C9F8;box-shadow:0 0 0 3px rgba(99,102,241,.12)}
+  .fw{
+    margin-left:auto;width:26px;height:26px;border-radius:50%;background:var(--accent-soft);
+    color:var(--accent);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;
+  }
+  .content{flex:1;min-height:0;display:flex;gap:16px;padding:16px 18px 14px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 2px rgba(20,23,34,.03)}
+  .list-card{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+  .card-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 12px}
+  .card-head h1{margin:0;font-size:21px;letter-spacing:-.2px;font-weight:750}
+  .card-head h1 small{font-size:11px;color:var(--muted);font-weight:500;margin-left:8px}
+  .new-btn{
+    border:0;border-radius:8px;background:var(--accent);color:#fff;height:34px;padding:0 14px;
+    font-size:12px;font-weight:650;cursor:pointer;box-shadow:0 6px 14px rgba(99,102,241,.25);
+  }
+  .new-btn:hover{background:#5558E8}
+  .table-head,.row{
+    display:grid;grid-template-columns:1.7fr .8fr .8fr .8fr 1.15fr;gap:10px;align-items:center;
+  }
+  .table-head{padding:9px 20px;color:var(--muted);font-size:11px;border-bottom:1px solid #F0F1F6}
+  .rows{flex:1;overflow:auto;padding:0 10px 10px}
+  .row{
+    width:100%;border:0;background:transparent;text-align:left;padding:12px 10px;border-radius:8px;
+    cursor:pointer;font-size:12.5px;color:var(--ink);border-bottom:1px solid #F4F5F9;
+  }
+  .row:hover{background:#F8F8FC}
+  .row.selected{background:#F0F1FE}
+  .row:last-child{border-bottom:0}
+  .row .name{display:flex;align-items:center;gap:9px;font-weight:650;min-width:0}
+  .mono{
+    width:20px;height:20px;border-radius:50%;background:var(--accent-soft);color:var(--accent);
+    font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:0 0 20px;
+  }
+  .row .num{color:#3D4250;font-variant-numeric:tabular-nums}
+  .row .mode{color:var(--accent);font-weight:600}
+  .row .ok{color:var(--muted)}
+  .row .bad{color:var(--danger)}
+  .empty{display:flex;align-items:center;justify-content:center;height:100%;color:var(--muted);font-size:12px}
+  .editor{width:300px;flex:0 0 300px;display:flex;flex-direction:column;padding:16px 18px;gap:12px;overflow:auto}
+  .editor-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:1px}
+  .editor-head h2{margin:0;font-size:16px;font-weight:700}
+  .sel-badge{font-size:10px;color:var(--muted);letter-spacing:.6px;text-transform:uppercase}
+  .field label{display:block;font-size:11px;color:var(--muted);margin:0 0 5px}
+  .field input{
+    width:100%;height:34px;border:1px solid var(--line);border-radius:7px;background:#fff;
+    padding:0 10px;font-size:12px;color:var(--ink);outline:none;
+  }
+  .field input:focus{border-color:#C7C9F8;box-shadow:0 0 0 3px rgba(99,102,241,.12)}
+  .heap-line{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
+  .heap-line .big{font-size:24px;font-weight:750;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;height:4px;appearance:none;background:#D9DBE8;border-radius:99px;outline:none;margin:8px 0 2px}
+  input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #fff;box-shadow:0 1px 4px rgba(20,23,34,.25)}
+  .budget{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .budget .box{border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  .budget .box span{display:block;font-size:10px;color:var(--muted)}
+  .budget .box b{display:block;font-size:13px;margin-top:2px;font-variant-numeric:tabular-nums}
+  .path-row{display:flex;gap:7px}
+  .path-row input{flex:1;min-width:0}
+  .mini-btn{
+    flex:0 0 auto;height:34px;padding:0 11px;border:1px solid var(--line);border-radius:7px;background:#fff;
+    color:#4B5060;font-size:11.5px;cursor:pointer;white-space:nowrap;
+  }
+  .mini-btn:hover{background:#F7F8FC;border-color:#D5D8E4}
+  .action{
+    width:100%;height:36px;border:1px solid var(--line);border-radius:7px;background:#fff;
+    color:var(--ink);font-size:12px;cursor:pointer;font-weight:550;
+  }
+  .action:hover{background:#F7F8FC}
+  .action.danger{color:var(--danger)}
+  .action.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 8px 16px rgba(99,102,241,.22);font-size:13px;font-weight:650;height:44px;margin-top:auto}
+  .action.primary:hover{background:#5558E8}
+  .mode-note{font-size:10.5px;line-height:1.5;color:var(--muted);padding:1px 2px 0}
+  .statusbar{
+    height:38px;flex:0 0 38px;border-top:1px solid #E9EBF2;background:#FAFBFD;
+    display:flex;align-items:center;gap:8px;padding:0 18px;color:#6F7583;font-size:11px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);flex:0 0 7px}
+  .dot.warn{background:#F59E0B}
+  .dot.bad{background:var(--danger)}
+  .statusbar .ver{margin-left:auto;color:#A4A9B4;font-variant-numeric:tabular-nums}
+  @media (max-width:1120px){.editor{width:282px;flex-basis:282px}.side{width:232px;flex-basis:232px}}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="tb-left"><span class="tb-dot"></span><span>性能模式 · 启动器</span></div>
+  <div class="tb-version">v1.3.2 · macOS</div>
+</div>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="brand-logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12c2.2-3.1 5.1-4.7 8-4.7 2.5 0 4.8 1 6.6 3.1-1.8 2.1-4.1 3.1-6.6 3.1-2.9 0-5.8-1.6-8-4.7Z"/><path d="M18.6 10.4 21 12l-2.4 1.6"/><circle cx="8" cy="11" r=".7" fill="currentColor" stroke="none"/></svg>
+      </div>
+      <div><div class="brand-title">DSH Launcher</div><div class="brand-sub">v1.3.2 · Desktop</div></div>
+    </div>
+    <nav class="nav">
+      <div class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>实例</div>
+      <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>运行日志</div>
+      <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>设置</div>
+    </nav>
+    <div class="mode-label">运行模式</div>
+    <div class="mode-cards" id="modeCards">
+      <div class="mode-card" data-mode="hibernate">
+        <div class="mode-top"><div class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg></div><span class="mode-shortcut">仅守护</span></div>
+        <div><div class="mode-name">休眠</div><div class="mode-detail">仅守护</div></div>
+      </div>
+      <div class="mode-card selected" data-mode="standard">
+        <div class="mode-top"><div class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12c2.2-3.1 5.1-4.7 8-4.7 2.5 0 4.8 1 6.6 3.1-1.8 2.1-4.1 3.1-6.6 3.1-2.9 0-5.8-1.6-8-4.7Z"/><path d="M18.6 10.4 21 12l-2.4 1.6"/></svg></div><span class="mode-shortcut">⌘2</span></div>
+        <div><div class="mode-name">标准</div><div class="mode-detail">不干预调度</div></div>
+      </div>
+      <div class="mode-card" data-mode="performance">
+        <div class="mode-top"><div class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z"/></svg></div><span class="mode-shortcut">⌘3</span></div>
+        <div><div class="mode-name">性能</div><div class="mode-detail">DSH 优先调度</div></div>
+      </div>
+    </div>
+    <div class="side-foot" id="sideFoot">未检测到运行中的客户端；点击上方模式按钮将启动客户端并应用。</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb">实例 / <b id="crumbName">main</b></div>
+      <input class="search" id="search" placeholder="搜索实例或命令...">
+      <div class="fw">FW</div>
+    </header>
+    <div class="content">
+      <section class="card list-card">
+        <div class="card-head">
+          <h1>实例显示 <small id="count">共 1 个</small></h1>
+          <button class="new-btn" id="newBtn">+ 新建</button>
+        </div>
+        <div class="table-head"><span>实例</span><span>V8 堆</span><span>档案目标</span><span>模式</span><span>状态</span></div>
+        <div class="rows" id="rows"></div>
+        <div class="empty" id="empty">选择左侧实例查看详情</div>
+      </section>
+      <section class="card editor">
+        <div class="editor-head"><h2>实例操作</h2><span class="sel-badge" id="selBadge">MAIN</span></div>
+        <div class="field"><label>实例名</label><input id="nameInput" spellcheck="false" autocomplete="off"></div>
+        <div class="field">
+          <label>V8 堆上限</label>
+          <div class="heap-line"><span class="big" id="heapBig">8 GiB</span><span style="font-size:10px;color:#8A8F9C" id="heapLimit">实测上限 · 待探测</span></div>
+          <input type="range" id="heapRange" min="1" max="512" step="1" value="8">
+          <div class="budget">
+            <div class="box"><span>堆</span><b id="heapBox">8 GiB</b></div>
+            <div class="box"><span>档案</span><b id="archiveBox">64 GiB</b></div>
+          </div>
+        </div>
+        <div class="field"><label>档案目标</label><input id="archiveInput" type="number" min="16" max="512" step="1" value="64"></div>
+        <div class="field">
+          <label>客户端可执行文件</label>
+          <div class="path-row"><input id="pathInput" spellcheck="false" autocomplete="off"><button class="mini-btn" id="browseBtn">选择</button></div>
+        </div>
+        <button class="action" id="probeBtn">探测实测堆上限</button>
+        <button class="action danger" id="removeBtn">删除所选实例</button>
+        <button class="action" id="saveBtn">新建 / 保存实例</button>
+        <div class="mode-note" id="modeNote">当前为标准模式；切换模式会重启主程序并重新写入桥接。</div>
+        <button class="action primary" id="launchBtn">启动所选实例</button>
+      </section>
+    </div>
+    <footer class="statusbar"><span class="dot" id="statusDot"></span><span id="statusText">就绪。</span><span class="ver">v1.3.2</span></footer>
+  </main>
+</div>
+<script>
+  let state = {instances: [], selected: "", mode: "standard", busy: false, status: "就绪。", modeText: ""};
+  let filter = "";
+  const $ = id => document.getElementById(id);
+  const send = (action, extra = {}) => {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.launcher) {
+      window.webkit.messageHandlers.launcher.postMessage(Object.assign({action}, extra));
+    }
+  };
+  window.launcher = { render(next) { state = next || state; render(); } };
+  function selectedItem() { return (state.instances || []).find(item => item.name === state.selected); }
+  function modeName(mode) { return mode === "hibernate" ? "休眠" : mode === "performance" ? "性能" : "标准"; }
+  function renderModes() {
+    document.querySelectorAll(".mode-card").forEach(card => {
+      const mode = card.dataset.mode;
+      card.classList.toggle("selected", state.mode === mode);
+      card.classList.toggle("disabled", !!state.busy);
+    });
+  }
+  function renderRows() {
+    const rows = $("rows");
+    const list = (state.instances || []).filter(item => !filter || item.name.toLowerCase().includes(filter));
+    rows.innerHTML = "";
+    $("count").textContent = `共 ${(state.instances || []).length} 个`;
+    $("empty").style.display = list.length ? "none" : "flex";
+    for (const item of list) {
+      const button = document.createElement("button");
+      button.className = "row" + (item.name === state.selected ? " selected" : "");
+      button.innerHTML = `
+        <span class="name"><span class="mono">${item.name.slice(0,1).toUpperCase()}</span><span>${escapeHtml(item.name)}</span></span>
+        <span class="num">${item.heapGB} GiB</span>
+        <span class="num">${item.archiveGB} GiB</span>
+        <span class="mode">${escapeHtml(item.modeLabel || modeName(item.mode))}</span>
+        <span class="${item.ready ? "ok" : "bad"}">${escapeHtml(item.status)}</span>`;
+      button.addEventListener("click", () => send("select", {name: item.name}));
+      rows.appendChild(button);
+    }
+  }
+  function renderEditor() {
+    const item = selectedItem();
+    $("selBadge").textContent = item ? item.name.toUpperCase() : "—";
+    $("crumbName").textContent = item ? item.name : "—";
+    if (item) {
+      if (document.activeElement !== $("nameInput")) $("nameInput").value = item.name;
+      if (document.activeElement !== $("pathInput")) $("pathInput").value = item.executablePath;
+      if (document.activeElement !== $("archiveInput")) $("archiveInput").value = item.archiveGB;
+      if (document.activeElement !== $("heapRange")) $("heapRange").value = item.heapGB;
+      $("heapBig").textContent = `${item.heapGB} GiB`;
+      $("heapBox").textContent = `${item.heapGB} GiB`;
+      $("archiveBox").textContent = `${item.archiveGB} GiB`;
+    }
+    $("heapLimit").textContent = state.measuredHeapMaxGB > 0 ? `实测上限 ${state.measuredHeapMaxGB} GiB` : "实测上限 · 待探测";
+    $("heapRange").max = Math.max(1, Math.min(512, state.measuredHeapMaxGB > 0 ? state.measuredHeapMaxGB : 512));
+    $("modeNote").textContent = state.modeText || "当前为标准模式；切换模式会重启主程序并重新写入桥接。";
+    document.querySelectorAll(".mode-card").forEach(card => {
+      card.style.pointerEvents = state.busy ? "none" : "auto";
+    });
+    $("launchBtn").disabled = !item || !!state.busy;
+    $("saveBtn").disabled = !!state.busy;
+  }
+  function render() {
+    renderModes();
+    renderRows();
+    renderEditor();
+    $("sideFoot").textContent = state.modeText || "未检测到运行中的客户端；点击上方模式按钮将启动客户端并应用。";
+    $("statusText").textContent = state.status || "就绪。";
+    const dot = $("statusDot");
+    dot.className = "dot" + (/失败|错误|缺少/.test(state.status || "") ? " bad" : (state.busy ? " warn" : ""));
+  }
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
+  }
+  $("newBtn").addEventListener("click", () => send("create"));
+  $("saveBtn").addEventListener("click", () => send("save", {
+    name: $("nameInput").value.trim(),
+    heapGB: Number($("heapRange").value),
+    archiveGB: Number($("archiveInput").value),
+    executablePath: $("pathInput").value.trim()
+  }));
+  $("removeBtn").addEventListener("click", () => send("remove"));
+  $("launchBtn").addEventListener("click", () => send("launch"));
+  $("browseBtn").addEventListener("click", () => send("browse"));
+  $("probeBtn").addEventListener("click", () => send("probe"));
+  $("search").addEventListener("input", event => { filter = event.target.value.trim().toLowerCase(); renderRows(); });
+  $("heapRange").addEventListener("input", event => {
+    const value = Number(event.target.value);
+    $("heapBig").textContent = `${value} GiB`;
+    $("heapBox").textContent = `${value} GiB`;
+  });
+  $("archiveInput").addEventListener("input", event => {
+    const value = Math.max(16, Math.min(512, Number(event.target.value) || 16));
+    $("archiveBox").textContent = `${value} GiB`;
+  });
+  document.querySelectorAll(".mode-card").forEach(card => {
+    card.addEventListener("click", () => { if (!state.busy) send("mode", {mode: card.dataset.mode}); });
+  });
+  document.addEventListener("keydown", event => {
+    if (!event.metaKey || state.busy) return;
+    if (event.key === "1") send("mode", {mode: "hibernate"});
+    if (event.key === "2") send("mode", {mode: "standard"});
+    if (event.key === "3") send("mode", {mode: "performance"});
+  });
+  send("ready");
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// 脚手架+ v1.2.3 Launcher
+// 脚手架+ v1.3.2 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.2.3.0")]
-[assembly: AssemblyFileVersion("1.2.3.0")]
+[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyFileVersion("1.3.2.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -276,7 +276,7 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new RatioLauncherForm();
-        form.Text = "性能模式—启动器 v1.2.3";
+        form.Text = "性能模式—启动器 v1.3.2";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
         // The approved design (proposal 01) is 1200x800 in 96-DPI units.
@@ -385,7 +385,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.2.3 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.3.2 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -1915,7 +1915,7 @@ internal static class JiaoshoujiaLauncher
             if (runningPid > 0)
             {
                 // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled 1.2.3
+                // (for example an older bundle). Restart it so the bundled 1.3.2
                 // plugin can publish the bridge and apply the selected mode.
                 modeBusy = true;
                 modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
