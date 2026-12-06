@@ -1,4 +1,4 @@
-// 脚手架+ macOS launcher (v1.3.2).
+// 脚手架+ macOS launcher (v1.3.3).
 // AppKit owns the window, instance configuration, process launch, heap probe and
 // the existing /fang/api/dsh-mode bridge. WKWebView only renders the design01
 // shell; every action crosses one JSON message handler.
@@ -8,7 +8,7 @@ import Foundation
 import Darwin
 
 private let productName = "脚手架+"
-private let launcherVersion = "1.3.2"
+private let launcherVersion = "1.3.3"
 private let exeName = "DeepSeek Harness"
 private let defaultHeapGB = 8
 private let defaultArchiveGB = 64
@@ -463,27 +463,11 @@ private final class LauncherController: NSObject, WKScriptMessageHandler, NSWind
         let first = self.postMode(bridge, target)
         if !first.0 {
           error = first.1
-        } else {
-          // Restart so the new mode is applied from process start; the host
-          // rewrites its bridge and the pill reflects real state.
-          let mainPid = bridge.pid > 1 ? bridge.pid : self.runningPIDs(executable: item.executablePath.isEmpty ? self.defaultExecutablePath() : item.executablePath).first
-          if let mainPid, self.terminateTree(mainPid) {
-            Thread.sleep(forTimeInterval: 0.8)
-            do {
-              _ = try self.startInstance(item)
-              if let restarted = self.waitForBridge(item.name, timeout: 45) {
-                let second = self.postMode(restarted, target)
-                if !second.0 { error = second.1 }
-              } else {
-                error = "主程序重启后未在 45 秒内就绪。"
-              }
-            } catch let failure {
-              error = failure.localizedDescription
-            }
-          } else {
-            error = "找不到主程序进程，无法重启。"
-          }
         }
+        // The mode API applies the target to the live host. Restarting here
+        // used to kill the host and leave the Electron shell behind, so the
+        // successful path only updates the local instance state.
+
       } else if error == nil {
         error = "主程序启动后未在 45 秒内就绪。"
       }
@@ -497,7 +481,7 @@ private final class LauncherController: NSObject, WKScriptMessageHandler, NSWind
             self.instances[idx].mode = normalizedMode(target)
             self.saveInstances()
           }
-          self.statusText = "已切换到「\(modeLabel(target))」并重启主程序。"
+          self.statusText = "已切换到「\(modeLabel(target))」；右下角按钮会按真实状态更新。"
           self.modeText = "当前：\(modeLabel(target))；点击上方按钮切换"
         }
         self.pushState()

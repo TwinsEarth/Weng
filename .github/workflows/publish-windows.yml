@@ -9,15 +9,15 @@ on:
       tag:
         description: Release tag
         required: true
-        default: v1.3.2
+        default: v1.3.3
       artifact:
         description: Artifact name
         required: true
-        default: 脚手架Plus-1.3.2-win-x64-unsigned
+        default: 脚手架Plus-1.3.3-win-x64-unsigned
       asset_name:
         description: ASCII release asset name
         required: true
-        default: jiaoshoujia-plus-1.3.2-win-x64-unsigned.exe
+        default: jiaoshoujia-plus-1.3.3-win-x64-unsigned.exe
 
 permissions:
   contents: write

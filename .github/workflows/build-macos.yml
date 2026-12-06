@@ -48,7 +48,7 @@ jobs:
           git -C src apply --verbose ../ci/patches/0001-jiaoshoujia-plus-branding.patch
           git -C src apply --verbose ../ci/patches/0002-v1.2.3-naming.patch
           git -C src apply --verbose ../ci/patches/0003-bundled-fang-plugin.patch
-          node ci/apply-v1.3.2.mjs src
+          node ci/apply-v1.3.3.mjs src
           grep -q 'JIAOSHOUJIA_INSTANCE_ID' src/apps/desktop/src/main.ts
 
       - name: Bundle Fang plugin and build macOS launcher
@@ -96,7 +96,7 @@ jobs:
           root='src/apps/desktop/.desktop-build/targets/mac-arm64'
           dmg=$(find "$root/unsigned-artifacts" -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$dmg"
-          test "$(basename "$dmg")" = '脚手架Plus-1.3.2-mac-arm64-unsigned.dmg'
+          test "$(basename "$dmg")" = '脚手架Plus-1.3.3-mac-arm64-unsigned.dmg'
           test "$(stat -f%z "$dmg")" -gt 100000000
           app=$(find "$root/unsigned-artifacts" -maxdepth 2 -name '*.app' -print -quit)
           test -n "$app"
@@ -104,11 +104,13 @@ jobs:
           test -x "$app/Contents/MacOS/DeepSeek Harness"
           file "$app/Contents/MacOS/DeepSeek Harness" | grep -q 'arm64'
           test -f "$app/Contents/Resources/fang-plugin/package.json"
-          grep -q '"version": "1.3.2"' "$app/Contents/Resources/fang-plugin/package.json"
+          grep -q '"version": "1.3.3"' "$app/Contents/Resources/fang-plugin/package.json"
           test -x "$app/Contents/Resources/fang-plugin/native/darwin/weng-mode-helper"
           test -f "$app/Contents/Resources/fang-web-entry/package.json"
           test -d "$app/Contents/Resources/launcher/性能模式—启动器.app"
           test -x "$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器"
+          launcher_plist="$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$launcher_plist")" = '1.3.3'
           hdiutil verify "$dmg"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
 
@@ -116,7 +118,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: 脚手架Plus-1.3.2-mac-arm64-unsigned
+          name: 脚手架Plus-1.3.3-mac-arm64-unsigned
           path: src/apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/*.dmg
           if-no-files-found: error
           retention-days: 14
@@ -130,7 +132,7 @@ jobs:
       - name: Download DMG
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.2-mac-arm64-unsigned
+          name: 脚手架Plus-1.3.3-mac-arm64-unsigned
           path: dist
 
       - name: Upload release asset
@@ -140,6 +142,6 @@ jobs:
           set -euo pipefail
           src=$(find dist -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$src"
-          cp "$src" 'dist/jiaoshoujia-plus-1.3.2-mac-arm64-unsigned.dmg'
-          gh release upload v1.3.2 'dist/jiaoshoujia-plus-1.3.2-mac-arm64-unsigned.dmg' \
+          cp "$src" 'dist/jiaoshoujia-plus-1.3.3-mac-arm64-unsigned.dmg'
+          gh release upload v1.3.3 'dist/jiaoshoujia-plus-1.3.3-mac-arm64-unsigned.dmg' \
             --repo TwinsEarth/Weng --clobber
