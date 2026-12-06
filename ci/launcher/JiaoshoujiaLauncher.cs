@@ -519,21 +519,13 @@ internal static class JiaoshoujiaLauncher
         listCountLabel.AutoSize = true;
         listHeaderPanel.Controls.Add(listCountLabel);
         newButton = MakeButton("+ 新建", ButtonKind.Primary);
-        newButton.Click += delegate
-        {
-            nameBox.Text = "";
-            heapBox.Value = Math.Max(heapBox.Minimum, Math.Min(heapBox.Maximum, 8));
-            archiveBox.Value = 64;
-            pathBox.Text = "";
-            RefreshHeapValue();
-            nameBox.Focus();
-            SetStatus("新建实例：填写名称与路径后点「新建 / 保存实例」。");
-        };
+        newButton.Click += delegate { CreateInstance(); };
         listHeaderPanel.Controls.Add(newButton);
 
         list = new BufferedListView();
         list.View = View.Details;
         list.FullRowSelect = true;
+        list.MultiSelect = false;
         list.HideSelection = false;
         list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
         list.BorderStyle = BorderStyle.None;
@@ -2205,6 +2197,26 @@ internal static class JiaoshoujiaLauncher
         SyncModeStatus();
     }
 
+    private static void CreateInstance()
+    {
+        string name = "instance2";
+        for (int index = 2; Find(name) != null; index++) name = "instance" + index;
+        Instance item = new Instance();
+        item.Name = name;
+        item.HeapGB = Math.Max(HeapMinGB, Math.Min(8, measuredHeapMaxGB > 0 ? measuredHeapMaxGB : 8));
+        item.ArchiveGB = 64;
+        item.ExecutablePath = ResolveExecutable(null) ?? "";
+        item.Mode = "standard";
+        Instances.Add(item);
+        SaveInstances();
+        ReloadList();
+        SelectByName(name);
+        ShowSelected();
+        nameBox.Focus();
+        nameBox.SelectAll();
+        SetStatus("已新建实例 " + name + "；可直接启动，或修改名称/路径后点「新建 / 保存实例」。");
+    }
+
     private static void SaveFromForm()
     {
         string name = (nameBox.Text ?? "").Trim();
@@ -2464,6 +2476,7 @@ internal static class JiaoshoujiaLauncher
             {
                 list.Items[i].Selected = true;
                 list.Items[i].Focused = true;
+                ShowSelected();
                 return;
             }
         }
