@@ -1674,34 +1674,47 @@ internal static class JiaoshoujiaLauncher
         graphics.DrawLine(pen, x, y + height, x + width, y + height);
     }
 
+    private static LauncherBridge ReadBridgeFile(string path, string instanceName, bool requireInstance)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            LauncherBridge bridge = new LauncherBridge();
+            bridge.Origin = JsonString(json, "origin");
+            bridge.Token = JsonString(json, "token");
+            bridge.InstanceId = JsonString(json, "instanceId");
+            int pid;
+            if (!int.TryParse(JsonString(json, "pid"), out pid)) pid = 0;
+            bridge.Pid = pid;
+            if (string.IsNullOrEmpty(bridge.Origin)) return null;
+            if (requireInstance && !string.IsNullOrEmpty(bridge.InstanceId) &&
+                !string.Equals(bridge.InstanceId, instanceName, StringComparison.OrdinalIgnoreCase)) return null;
+            if (pid > 0 && !ProcessAlive(pid)) return null;
+            return bridge;
+        }
+        catch { return null; }
+    }
+
     private static LauncherBridge ReadBridge(string instanceName)
     {
-        string[] paths = new string[]
+        LauncherBridge bridge = ReadBridgeFile(
+            Path.Combine(DataRoot, "instances", instanceName ?? "", "launcher-bridge.json"), instanceName, true);
+        if (bridge != null) return bridge;
+        // Older launches may have written the bridge under a different display
+        // name; accept the root fallback only when it belongs to this instance.
+        bridge = ReadBridgeFile(Path.Combine(DataRoot, "launcher-bridge.json"), instanceName, false);
+        if (bridge != null) return bridge;
+        try
         {
-            Path.Combine(DataRoot, "instances", instanceName ?? "", "launcher-bridge.json"),
-            Path.Combine(DataRoot, "launcher-bridge.json")
-        };
-        for (int i = 0; i < paths.Length; i++)
-        {
-            try
+            foreach (string directory in Directory.GetDirectories(Path.Combine(DataRoot, "instances")))
             {
-                if (!File.Exists(paths[i])) continue;
-                string json = File.ReadAllText(paths[i], Encoding.UTF8);
-                LauncherBridge bridge = new LauncherBridge();
-                bridge.Origin = JsonString(json, "origin");
-                bridge.Token = JsonString(json, "token");
-                bridge.InstanceId = JsonString(json, "instanceId");
-                int pid;
-                if (!int.TryParse(JsonString(json, "pid"), out pid)) pid = 0;
-                bridge.Pid = pid;
-                if (string.IsNullOrEmpty(bridge.Origin)) continue;
-                if (i == 1 && !string.IsNullOrEmpty(bridge.InstanceId) &&
-                    !string.Equals(bridge.InstanceId, instanceName, StringComparison.OrdinalIgnoreCase)) continue;
-                if (pid > 0 && !ProcessAlive(pid)) continue;
-                return bridge;
+                if (!string.Equals(Path.GetFileName(directory), instanceName ?? "", StringComparison.OrdinalIgnoreCase)) continue;
+                bridge = ReadBridgeFile(Path.Combine(directory, "launcher-bridge.json"), instanceName, true);
+                if (bridge != null) return bridge;
             }
-            catch { }
         }
+        catch { }
         return null;
     }
 
@@ -1762,6 +1775,35 @@ internal static class JiaoshoujiaLauncher
             pid = parent;
         }
         return 0;
+    }
+
+    private static int FindRunningMainPid(Instance item)
+    {
+        string expected = ResolveExecutable(item == null ? null : item.ExecutablePath);
+        Process[] processes = Process.GetProcessesByName(ExeName);
+        int fallback = 0;
+        try
+        {
+            for (int i = 0; i < processes.Length; i++)
+            {
+                try
+                {
+                    if (processes[i].HasExited) continue;
+                    string path = null;
+                    try { path = processes[i].MainModule == null ? null : processes[i].MainModule.FileName; } catch { }
+                    if (!string.IsNullOrEmpty(expected) && !string.IsNullOrEmpty(path) &&
+                        string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
+                        return processes[i].Id;
+                    if (fallback == 0) fallback = processes[i].Id;
+                }
+                catch { }
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < processes.Length; i++) { try { processes[i].Dispose(); } catch { } }
+        }
+        return fallback;
     }
 
     private static bool StopProcessTree(int pid, int timeoutMs)
@@ -1876,13 +1918,48 @@ internal static class JiaoshoujiaLauncher
             SaveInstances();
             UpdateInstanceRow(item);
             ApplyModeButtons(item.Mode);
-            modeStatusLabel.Text = "已设置「" + ModeLabel(mode) + "」；启动所选实例后生效。";
+            string instanceName = item.Name;
+            int runningPid = FindRunningMainPid(item);
+            if (runningPid > 0)
+            {
+                // The client is running but its plugin did not publish a bridge
+                // (for example an older bundle). Restart it so the bundled 1.2.3
+                // plugin can publish the bridge and apply the selected mode.
+                modeBusy = true;
+                modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
+                SetStatus("正在重启主程序以应用模式：" + ModeLabel(mode) + "。");
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    RestartForMode(instanceName, mode, runningPid);
+                });
+                return;
+            }
+            // No client is running: start the selected instance with the target
+            // mode, then wait for its bridge and apply it once the host is ready.
+            modeBusy = true;
+            modeStatusLabel.Text = "未检测到运行中的客户端，正在启动并切换到「" + ModeLabel(mode) + "」…";
+            SetStatus("正在启动实例 " + instanceName + "，应用模式：" + ModeLabel(mode) + "。");
+            try
+            {
+                StartInstance(item);
+            }
+            catch (Exception failure)
+            {
+                modeBusy = false;
+                modeStatusLabel.Text = "启动失败：" + failure.Message;
+                SetStatus("启动失败：" + failure.Message);
+                return;
+            }
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                StartForMode(instanceName, mode);
+            });
             return;
         }
         modeBusy = true;
         ApplyModeButtons(item.Mode);
         modeStatusLabel.Text = "正在切换到「" + ModeLabel(mode) + "」…";
-        string instanceName = item.Name;
+        string runningInstance = item.Name;
         int bridgePid = bridge.Pid;
         System.Threading.ThreadPool.QueueUserWorkItem(delegate
         {
@@ -1892,10 +1969,37 @@ internal static class JiaoshoujiaLauncher
             if (mainForm == null || mainForm.IsDisposed) return;
             try
             {
-                mainForm.BeginInvoke(new Action(delegate { FinishModeSwitch(instanceName, mode, json, status, bridgePid); }));
+                mainForm.BeginInvoke(new Action(delegate { FinishModeSwitch(runningInstance, mode, json, status, bridgePid); }));
             }
             catch { modeBusy = false; }
         });
+    }
+
+    private static void StartForMode(string instanceName, string target)
+    {
+        string error = null;
+        try
+        {
+            LauncherBridge bridge = WaitForBridge(instanceName, 45000);
+            if (bridge == null) throw new InvalidOperationException("主程序启动后未在 45 秒内就绪。");
+            int status;
+            string json = HttpJson("POST", bridge.Origin + "/fang/api/dsh-mode", bridge.Token,
+                "{\"mode\":\"" + NormalizeMode(target) + "\"}", out status);
+            string modeError = JsonString(json, "error");
+            if (status < 200 || status >= 300 || !string.IsNullOrEmpty(modeError))
+                throw new InvalidOperationException("应用模式失败：" +
+                    (string.IsNullOrEmpty(modeError) ? "HTTP " + status.ToString(CultureInfo.InvariantCulture) : modeError));
+        }
+        catch (Exception failure)
+        {
+            error = failure.Message;
+        }
+        if (mainForm == null || mainForm.IsDisposed) return;
+        try
+        {
+            mainForm.BeginInvoke(new Action(delegate { FinishRestart(instanceName, target, error); }));
+        }
+        catch { modeBusy = false; }
     }
 
     private static void FinishModeSwitch(string instanceName, string target, string json, int status, int bridgePid)
@@ -1989,7 +2093,10 @@ internal static class JiaoshoujiaLauncher
         LauncherBridge bridge = ReadBridge(item.Name);
         if (bridge == null)
         {
-            modeStatusLabel.Text = "未检测到运行中的客户端；启动实例后可读取真实模式。";
+            int runningPid = FindRunningMainPid(item);
+            modeStatusLabel.Text = runningPid > 0
+                ? "检测到主程序正在运行，但尚未读取到模式桥接；点击上方模式按钮将重启并应用。"
+                : "未检测到运行中的客户端；点击上方模式按钮将启动客户端并应用。";
             return;
         }
         modeSyncBusy = true;
