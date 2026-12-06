@@ -8,7 +8,7 @@ APP="$OUT/性能模式—启动器.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-swiftc -O -target arm64-apple-macos13.0 \
+swiftc -O -parse-as-library -target arm64-apple-macos13.0 \
   -framework AppKit -framework WebKit \
   -o "$APP/Contents/MacOS/性能模式—启动器" "$HERE/Launcher.swift"
 
