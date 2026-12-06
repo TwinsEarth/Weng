@@ -1,0 +1,49 @@
+name: Publish Windows asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Windows build run id
+        required: true
+      tag:
+        description: Release tag
+        required: true
+        default: v1.3.2
+      artifact:
+        description: Artifact name
+        required: true
+        default: 脚手架Plus-1.3.2-win-x64-unsigned
+      asset_name:
+        description: ASCII release asset name
+        required: true
+        default: jiaoshoujia-plus-1.3.2-win-x64-unsigned.exe
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run download '${{ inputs.run_id }}' \
+            --repo TwinsEarth/Weng \
+            --name '${{ inputs.artifact }}' \
+            --dir dist
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          src=$(find dist -name '*.exe' -print -quit)
+          test -n "$src"
+          cp "$src" "dist/${{ inputs.asset_name }}"
+          gh release upload '${{ inputs.tag }}' "dist/${{ inputs.asset_name }}" \
+            --repo TwinsEarth/Weng --clobber
