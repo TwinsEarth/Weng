@@ -17,7 +17,6 @@ jobs:
       DSH_DESKTOP_APP_ID: com.twintsearth.jiaoshoujiaplus
       DSH_DESKTOP_TARGET_PLATFORM: darwin
       DSH_DESKTOP_TARGET_ARCH: arm64
-      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
 
     steps:
       - name: Checkout build recipe
@@ -71,6 +70,8 @@ jobs:
       - name: Build unsigned macOS arm64 DMG
         working-directory: src
         shell: bash
+        env:
+          DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
         run: pnpm run package:desktop:mac:arm64:unsigned
 
       - name: Verify DMG and app
