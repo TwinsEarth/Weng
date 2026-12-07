@@ -48,7 +48,7 @@ jobs:
           git -C src apply --verbose ../ci/patches/0001-jiaoshoujia-plus-branding.patch
           git -C src apply --verbose ../ci/patches/0002-v1.2.3-naming.patch
           git -C src apply --verbose ../ci/patches/0003-bundled-fang-plugin.patch
-          node ci/apply-v1.3.6.mjs src
+          node ci/apply-v1.3.7.mjs src
           grep -q 'JIAOSHOUJIA_INSTANCE_ID' src/apps/desktop/src/main.ts
 
       - name: Bundle Fang plugin and build macOS launcher
@@ -61,6 +61,7 @@ jobs:
           node ci/patch-client-mode-pill.mjs src
           node ci/patch-fang-plugin.mjs src
           node ci/patch-default-plugins.mjs src
+          node ci/patch-client-update.mjs src
           chmod +x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           bash ci/launcher/macos/build.sh src/apps/desktop/launcher
           test -x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
@@ -110,7 +111,7 @@ jobs:
           root='src/apps/desktop/.desktop-build/targets/mac-arm64'
           dmg=$(find "$root/unsigned-artifacts" -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$dmg"
-          test "$(basename "$dmg")" = '脚手架Plus-1.3.6-mac-arm64-unsigned.dmg'
+          test "$(basename "$dmg")" = '脚手架Plus-1.3.7-mac-arm64-unsigned.dmg'
           test "$(stat -f%z "$dmg")" -gt 100000000
           app=$(find "$root/unsigned-artifacts" -maxdepth 2 -name '*.app' -print -quit)
           test -n "$app"
@@ -124,7 +125,7 @@ jobs:
           test -d "$app/Contents/Resources/launcher/性能模式—启动器.app"
           test -x "$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器"
           launcher_plist="$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$launcher_plist")" = '1.3.6'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$launcher_plist")" = '1.3.7'
           helper_root="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64"
           test -f "$helper_root/current.json"
           helper_app=$(find "$helper_root" -maxdepth 2 -name 'DSH Computer Use.app' -type d -print -quit)
@@ -138,7 +139,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: 脚手架Plus-1.3.6-mac-arm64-unsigned
+          name: 脚手架Plus-1.3.7-mac-arm64-unsigned
           path: src/apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/*.dmg
           if-no-files-found: error
           retention-days: 14
@@ -152,18 +153,18 @@ jobs:
       - name: Download DMG
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.6-mac-arm64-unsigned
+          name: 脚手架Plus-1.3.7-mac-arm64-unsigned
           path: dist
 
-      - name: Ensure v1.3.6 release
+      - name: Ensure v1.3.7 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if ! gh release view v1.3.6 --repo TwinsEarth/Weng >/dev/null 2>&1; then
-            gh release create v1.3.6 --repo TwinsEarth/Weng \
-              --title '脚手架+ v1.3.6' \
-              --notes '客户端接管模式切换，修复 macOS 插件升级后 weng-mode-helper ENOENT；补齐 Windows asar 半解包，修复 @deepseek-ai/dsh-cua-windows 组件启用失败；安装包与启动器均为 1.3.6。'
+          if ! gh release view v1.3.7 --repo TwinsEarth/Weng >/dev/null 2>&1; then
+            gh release create v1.3.7 --repo TwinsEarth/Weng \
+              --title '脚手架+ v1.3.7' \
+              --notes '设置-通用设置-版本与更新新增客户端安装包版本列表与一键更新：蓝色为最新、绿色为可更新、红色为超过 7 天且落后 3 个补丁版本；更新对象为客户端安装包（Windows .exe / macOS .dmg），不更新 Fang 插件。安装包与启动器均为 1.3.7。'
           fi
       - name: Upload release asset
         env:
@@ -172,6 +173,8 @@ jobs:
           set -euo pipefail
           src=$(find dist -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$src"
-          cp "$src" 'dist/jiaoshoujia-plus-1.3.6-mac-arm64-unsigned.dmg'
-          gh release upload v1.3.6 'dist/jiaoshoujia-plus-1.3.6-mac-arm64-unsigned.dmg' \
+          cp "$src" 'dist/jiaoshoujia-plus-1.3.7-mac-arm64-unsigned.dmg'
+          gh release upload v1.3.7 'dist/jiaoshoujia-plus-1.3.7-mac-arm64-unsigned.dmg' \
             --repo TwinsEarth/Weng --clobber
+
+

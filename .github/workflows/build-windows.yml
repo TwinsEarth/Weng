@@ -54,8 +54,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "v1.2.3 naming patch failed: $LASTEXITCODE" }
           git -C src apply --verbose ..\ci\patches\0003-bundled-fang-plugin.patch
           if ($LASTEXITCODE -ne 0) { throw "bundled plugin patch failed: $LASTEXITCODE" }
-          node ci/apply-v1.3.6.mjs src
-          if ($LASTEXITCODE -ne 0) { throw "v1.3.6 overlay failed: $LASTEXITCODE" }
+          node ci/apply-v1.3.7.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "v1.3.7 overlay failed: $LASTEXITCODE" }
           if (-not (Select-String -Path src\apps\desktop\src\main.ts -Pattern 'JIAOSHOUJIA_INSTANCE_ID' -Quiet)) {
             throw 'branding patch did not reach main.ts'
           }
@@ -69,6 +69,7 @@ jobs:
           node ci/patch-fang-plugin.mjs src
           if ($LASTEXITCODE -ne 0) { throw "Fang plugin accel path patch failed: $LASTEXITCODE" }
           node ci/patch-default-plugins.mjs src
+          node ci/patch-client-update.mjs src
           if ($LASTEXITCODE -ne 0) { throw "default plugin bootstrap patch failed: $LASTEXITCODE" }
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
@@ -174,7 +175,7 @@ jobs:
           $dir = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
           $exe = @(Get-ChildItem -Path $dir -Filter *.exe -ErrorAction Stop)
           if ($exe.Count -ne 1) { throw "expected exactly one installer, found $($exe.Count)" }
-          if ($exe[0].Name -notlike '脚手架Plus-1.3.6-win-x64-unsigned.exe') {
+          if ($exe[0].Name -notlike '脚手架Plus-1.3.7-win-x64-unsigned.exe') {
             throw "unexpected installer name: $($exe[0].Name)"
           }
           if ($exe[0].Length -lt 100MB) { throw "installer too small: $($exe[0].Length)" }
@@ -183,7 +184,7 @@ jobs:
           $launcherExe = Join-Path (Split-Path -LiteralPath $appExe) '性能模式—启动器.exe'
           if (-not (Test-Path -LiteralPath $launcherExe)) { throw "launcher missing: $launcherExe" }
           $launcherVersion = (Get-Item -LiteralPath $launcherExe).VersionInfo.FileVersion
-          if ($launcherVersion -notlike '1.3.6*') { throw "launcher version mismatch: $launcherVersion" }
+          if ($launcherVersion -notlike '1.3.7*') { throw "launcher version mismatch: $launcherVersion" }
           $plugin = Join-Path (Split-Path -LiteralPath $appExe) 'resources\fang-plugin\package.json'
           if (-not (Test-Path -LiteralPath $plugin)) { throw "Fang plugin missing: $plugin" }
           if (-not (Select-String -LiteralPath $plugin -Pattern '"version": "1.3.6"' -Quiet)) {
@@ -196,7 +197,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: 脚手架Plus-1.3.6-win-x64-unsigned
+          name: 脚手架Plus-1.3.7-win-x64-unsigned
           path: src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/*.exe
           if-no-files-found: error
           retention-days: 14
@@ -221,18 +222,18 @@ jobs:
       - name: Download installer
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.6-win-x64-unsigned
+          name: 脚手架Plus-1.3.7-win-x64-unsigned
           path: dist
 
-      - name: Ensure v1.3.6 release
+      - name: Ensure v1.3.7 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if ! gh release view v1.3.6 --repo TwinsEarth/Weng >/dev/null 2>&1; then
-            gh release create v1.3.6 --repo TwinsEarth/Weng \
-              --title '脚手架+ v1.3.6' \
-              --notes '客户端接管模式切换，修复 macOS 插件升级后 weng-mode-helper ENOENT；补齐 Windows asar 半解包，修复 @deepseek-ai/dsh-cua-windows 组件启用失败；安装包与启动器均为 1.3.6。'
+          if ! gh release view v1.3.7 --repo TwinsEarth/Weng >/dev/null 2>&1; then
+            gh release create v1.3.7 --repo TwinsEarth/Weng \
+              --title '脚手架+ v1.3.7' \
+              --notes '设置-通用设置-版本与更新新增客户端安装包版本列表与一键更新：蓝色为最新、绿色为可更新、红色为超过 7 天且落后 3 个补丁版本；更新对象为客户端安装包（Windows .exe / macOS .dmg），不更新 Fang 插件。安装包与启动器均为 1.3.7。'
           fi
 
       - name: Upload release asset
@@ -242,6 +243,8 @@ jobs:
           set -euo pipefail
           src=$(find dist -maxdepth 1 -name '*.exe' -print -quit)
           test -n "$src"
-          cp "$src" 'dist/jiaoshoujia-plus-1.3.6-win-x64-unsigned.exe'
-          gh release upload v1.3.6 'dist/jiaoshoujia-plus-1.3.6-win-x64-unsigned.exe' \
+          cp "$src" 'dist/jiaoshoujia-plus-1.3.7-win-x64-unsigned.exe'
+          gh release upload v1.3.7 'dist/jiaoshoujia-plus-1.3.7-win-x64-unsigned.exe' \
             --repo TwinsEarth/Weng --clobber
+
+

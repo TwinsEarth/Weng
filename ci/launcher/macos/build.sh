@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build 性能模式—启动器.app for 脚手架+ v1.3.6.
+# Build 性能模式—启动器.app for 脚手架+ v1.3.7.
 # Usage: bash ci/launcher/macos/build.sh [output-dir]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,3 +18,4 @@ chmod +x "$APP/Contents/MacOS/性能模式—启动器"
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --deep --sign - "$APP"
 echo "built: $APP"
+
