@@ -49,26 +49,6 @@ replaceOnce(
   'CUA package unpack glob',
 )
 
-// Re-run the generic package-completion pass before verification. The CUA glob
-// above fixes one package; this pass prevents the same missing package.json/lib
-// failure for any other partially unpacked native package.
-const asarImport = "import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'"
-if (text.includes(asarImport)) {
-  replaceOnce(
-    asarImport,
-    "import { completeUnpackedNodePackages, prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'",
-    'ASAR completion import',
-  )
-}
-const asarVerify = "      if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)"
-if (text.includes(asarVerify) && !text.includes('completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)')) {
-  replaceOnce(
-    asarVerify,
-    "      if (packagesWindows) await completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)\n" + asarVerify,
-    'ASAR completion call',
-  )
-}
-
 fs.writeFileSync(file, text)
 
 // Xcode 16.4 / Swift 6 rejects capturing the actor-isolated `enclosing`
