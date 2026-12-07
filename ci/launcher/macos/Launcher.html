@@ -162,12 +162,67 @@
   .dot.bad{background:var(--danger)}
   .statusbar .ver{margin-left:auto;color:#A4A9B4;font-variant-numeric:tabular-nums}
   @media (max-width:1120px){.editor{width:282px;flex-basis:282px}.side{width:232px;flex-basis:232px}}
+  /* v1.3.5: fixed 800x600 compact layout. */
+  @media (max-width:860px) and (max-height:660px){
+    .titlebar{font-size:11px;padding-right:12px}
+    .side{width:168px;flex-basis:168px;padding:12px 10px 10px;gap:8px}
+    .brand{gap:8px;padding:0 0 4px}
+    .brand-logo{width:30px;height:30px;border-radius:9px;flex-basis:30px}
+    .brand-logo svg{width:18px;height:18px}
+    .brand-title{font-size:12px}
+    .brand-sub{font-size:9.5px;margin-top:2px}
+    .nav{gap:1px}
+    .nav-item{height:28px;padding:0 8px;gap:7px;font-size:11px;border-radius:7px}
+    .nav-item svg{width:13px;height:13px}
+    .mode-label{font-size:9.5px;padding-top:1px}
+    .mode-cards{gap:6px}
+    .mode-card{min-height:74px;padding:8px 9px 7px;border-radius:9px}
+    .mode-icon{width:22px;height:22px;border-radius:7px}
+    .mode-icon svg{width:14px;height:14px}
+    .mode-shortcut{font-size:8.5px}
+    .mode-name{font-size:11.5px;margin-top:4px}
+    .mode-detail{font-size:9px;margin-top:1px;line-height:1.25}
+    .side-foot{font-size:9px;line-height:1.4;padding:0 2px}
+    .topbar{height:46px;flex-basis:46px;gap:10px;padding:0 12px}
+    .crumb{font-size:11px}
+    .search{height:28px;font-size:11px;padding:0 9px;max-width:340px}
+    .fw{width:22px;height:22px;font-size:9px}
+    .content{gap:10px;padding:10px 12px 10px}
+    .card-head{padding:10px 12px 8px}
+    .card-head h1{font-size:16px}
+    .card-head h1 small{font-size:9.5px;margin-left:5px}
+    .new-btn{height:28px;padding:0 10px;font-size:11px;border-radius:7px}
+    .table-head,.row{grid-template-columns:1.5fr .65fr .65fr .65fr 1fr;gap:6px}
+    .table-head{padding:7px 12px;font-size:10px}
+    .rows{padding:0 6px 6px}
+    .row{padding:8px 6px;font-size:11px;border-radius:6px}
+    .row .name{gap:6px}
+    .mono{width:18px;height:18px;flex-basis:18px;font-size:9px}
+    .editor{width:220px;flex-basis:220px;padding:10px 12px;gap:8px}
+    .editor-head h2{font-size:13px}
+    .sel-badge{font-size:9px}
+    .field label{font-size:9.5px;margin-bottom:3px}
+    .field input{height:28px;font-size:11px;padding:0 8px;border-radius:6px}
+    .heap-line .big{font-size:18px}
+    input[type=range]{margin:6px 0 1px}
+    .budget{gap:6px}
+    .budget .box{padding:5px 7px;border-radius:6px}
+    .budget .box span{font-size:9px}
+    .budget .box b{font-size:11px;margin-top:1px}
+    .path-row{gap:5px}
+    .mini-btn{height:28px;padding:0 8px;font-size:10px;border-radius:6px}
+    .action{height:30px;font-size:11px;border-radius:6px}
+    .action.primary{height:36px;font-size:12px}
+    .mode-note{font-size:9px;line-height:1.4}
+    .statusbar{height:28px;flex-basis:28px;padding:0 12px;font-size:10px}
+    .dot{width:6px;height:6px;flex-basis:6px}
+  }
 </style>
 </head>
 <body>
 <div class="titlebar">
   <div class="tb-left"><span class="tb-dot"></span><span>性能模式 · 启动器</span></div>
-  <div class="tb-version">v1.3.3 · macOS</div>
+  <div class="tb-version">v1.3.5 · macOS</div>
 </div>
 <div class="app">
   <aside class="side">
@@ -175,7 +230,7 @@
       <div class="brand-logo">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12c2.2-3.1 5.1-4.7 8-4.7 2.5 0 4.8 1 6.6 3.1-1.8 2.1-4.1 3.1-6.6 3.1-2.9 0-5.8-1.6-8-4.7Z"/><path d="M18.6 10.4 21 12l-2.4 1.6"/><circle cx="8" cy="11" r=".7" fill="currentColor" stroke="none"/></svg>
       </div>
-      <div><div class="brand-title">DSH Launcher</div><div class="brand-sub">v1.3.3 · Desktop</div></div>
+      <div><div class="brand-title">DSH Launcher</div><div class="brand-sub">v1.3.5 · Desktop</div></div>
     </div>
     <nav class="nav">
       <div class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>实例</div>
@@ -239,7 +294,7 @@
         <button class="action primary" id="launchBtn">启动所选实例</button>
       </section>
     </div>
-    <footer class="statusbar"><span class="dot" id="statusDot"></span><span id="statusText">就绪。</span><span class="ver">v1.3.3</span></footer>
+    <footer class="statusbar"><span class="dot" id="statusDot"></span><span id="statusText">就绪。</span><span class="ver">v1.3.5</span></footer>
   </main>
 </div>
 <script>

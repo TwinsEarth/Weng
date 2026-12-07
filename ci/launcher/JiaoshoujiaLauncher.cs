@@ -1,4 +1,4 @@
-// 脚手架+ v1.3.3 Launcher
+// 脚手架+ v1.3.5 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.3.3.0")]
-[assembly: AssemblyFileVersion("1.3.3.0")]
+[assembly: AssemblyVersion("1.3.5.0")]
+[assembly: AssemblyFileVersion("1.3.5.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -181,70 +181,11 @@ internal static class JiaoshoujiaLauncher
         Application.Run(mainForm);
     }
 
-    private sealed class RatioLauncherForm : Form
+    private sealed class FixedSizeLauncherForm : Form
     {
-        private const int WmSizing = 0x0214;
-        private const int WmNcHitTest = 0x0084;
-
-        protected override void WndProc(ref Message message)
-        {
-            // Keep the whole window at 3:2 while an edge/corner is dragged.
-            if (message.Msg == WmSizing)
-            {
-                int edge = message.WParam.ToInt32();
-                int left = Marshal.ReadInt32(message.LParam, 0);
-                int top = Marshal.ReadInt32(message.LParam, 4);
-                int right = Marshal.ReadInt32(message.LParam, 8);
-                int bottom = Marshal.ReadInt32(message.LParam, 12);
-                int width = right - left;
-                int height = bottom - top;
-                if (edge == 1 || edge == 2)
-                {
-                    height = (int)Math.Round(width * 2.0 / 3.0);
-                    if (edge == 1) right = left + width;
-                    else left = right - width;
-                    bottom = top + height;
-                }
-                else
-                {
-                    width = (int)Math.Round(height * 3.0 / 2.0);
-                    if (edge == 3 || edge == 4 || edge == 5) left = right - width;
-                    else right = left + width;
-                }
-                Marshal.WriteInt32(message.LParam, 0, left);
-                Marshal.WriteInt32(message.LParam, 4, top);
-                Marshal.WriteInt32(message.LParam, 8, right);
-                Marshal.WriteInt32(message.LParam, 12, bottom);
-                message.Result = (IntPtr)1;
-                return;
-            }
-            // Borderless chrome: the dark title strip drags the window and a
-            // thin invisible frame still resizes it, so the approved mock keeps
-            // its own title bar without losing normal window behaviour.
-            if (message.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
-            {
-                int lp = message.LParam.ToInt32();
-                Point point = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
-                int frame = Math.Max(4, S(6));
-                int title = S(36);
-                bool left = point.X < frame;
-                bool right = point.X >= ClientSize.Width - frame;
-                bool top = point.Y < frame;
-                bool bottom = point.Y >= ClientSize.Height - frame;
-                if (top && left) { message.Result = (IntPtr)13; return; }
-                if (top && right) { message.Result = (IntPtr)14; return; }
-                if (bottom && left) { message.Result = (IntPtr)16; return; }
-                if (bottom && right) { message.Result = (IntPtr)17; return; }
-                if (left) { message.Result = (IntPtr)10; return; }
-                if (right) { message.Result = (IntPtr)11; return; }
-                if (top) { message.Result = (IntPtr)12; return; }
-                if (bottom) { message.Result = (IntPtr)15; return; }
-                if (point.Y < title) { message.Result = (IntPtr)2; return; }
-            }
-            base.WndProc(ref message);
-        }
+        // Borderless chrome keeps the custom title strip, but the window has no
+        // resize grips and no maximize path; the launcher is a fixed 800x600 UI.
     }
-
     private static Panel appPanel;
     private static TableLayoutPanel appGrid;
     private static Panel sidePanel;
@@ -275,18 +216,21 @@ internal static class JiaoshoujiaLauncher
 
     private static Form BuildWindow()
     {
-        Form form = new RatioLauncherForm();
-        form.Text = "性能模式—启动器 v1.3.3";
+        Form form = new FixedSizeLauncherForm();
+        form.Text = "性能模式—启动器 v1.3.5";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
-        // The approved design (proposal 01) is 1200x800 in 96-DPI units.
+        // The approved design base is 1200x800 in 96-DPI units. v1.3.5 pins
+        // the actual window to 800x600 and scales the base layout down uniformly.
         dpiScale = 1F;
         using (Graphics probeGraphics = form.CreateGraphics()) dpiScale = probeGraphics.DpiX / 96F;
         if (dpiScale < 0.75F) dpiScale = 0.75F;
         if (dpiScale > 3F) dpiScale = 3F;
-        form.Width = (int)Math.Round(1200 * dpiScale);
-        form.Height = (int)Math.Round(800 * dpiScale);
-        form.MinimumSize = new Size((int)Math.Round(1080 * dpiScale), (int)Math.Round(720 * dpiScale));
+        form.Width = (int)Math.Round(800 * dpiScale);
+        form.Height = (int)Math.Round(600 * dpiScale);
+        form.MinimumSize = new Size(form.Width, form.Height);
+        form.MaximumSize = new Size(form.Width, form.Height);
+        form.MaximizeBox = false;
         form.StartPosition = FormStartPosition.CenterScreen;
         form.BackColor = CanvasColor;
         form.Font = new Font("Microsoft YaHei UI", 9F);
@@ -320,11 +264,8 @@ internal static class JiaoshoujiaLauncher
         minButton.Click += delegate { mainForm.WindowState = FormWindowState.Minimized; };
         headerPanel.Controls.Add(minButton);
         maxButton = MakeTitleButton("□");
-        maxButton.Click += delegate
-        {
-            mainForm.WindowState = mainForm.WindowState == FormWindowState.Maximized
-                ? FormWindowState.Normal : FormWindowState.Maximized;
-        };
+        maxButton.Visible = false;
+        maxButton.Enabled = false;
         headerPanel.Controls.Add(maxButton);
         closeButton = MakeTitleButton("×");
         closeButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(196, 43, 28);
@@ -385,7 +326,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.3.3 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.3.5 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -874,14 +815,15 @@ internal static class JiaoshoujiaLauncher
         return font;
     }
 
-    // Rebuild the approved 1200x800 proposal-01 layout at the current 3:2 size.
+    // Rebuild the approved 1200x800 proposal-01 layout at the current fixed size.
     private static void ApplyScale()
     {
         if (mainForm == null || root == null) return;
         int clientWidth = mainForm.ClientSize.Width;
-        if (clientWidth < 320) return;
-        float factor = clientWidth / (1200F * dpiScale);
-        if (factor < 0.85F) factor = 0.85F;
+        int clientHeight = mainForm.ClientSize.Height;
+        if (clientWidth < 320 || clientHeight < 240) return;
+        float factor = Math.Min(clientWidth / (1200F * dpiScale), clientHeight / (800F * dpiScale));
+        if (factor < 0.6F) factor = 0.6F;
         if (factor > 2.6F) factor = 2.6F;
         uiScale = factor;
         root.PerformLayout();
@@ -923,8 +865,7 @@ internal static class JiaoshoujiaLauncher
         closeButton.Font = NF(10F, FontStyle.Regular);
         int buttonWidth = S(46);
         closeButton.Bounds = new Rectangle(headerPanel.Width - buttonWidth, 0, buttonWidth, titleHeight);
-        maxButton.Bounds = new Rectangle(headerPanel.Width - buttonWidth * 2, 0, buttonWidth, titleHeight);
-        minButton.Bounds = new Rectangle(headerPanel.Width - buttonWidth * 3, 0, buttonWidth, titleHeight);
+        minButton.Bounds = new Rectangle(headerPanel.Width - buttonWidth * 2, 0, buttonWidth, titleHeight);
 
         logoIconBox.Bounds = new Rectangle(0, S(5), S(34), S(34));
         if (logoIcon.Image != null) logoIcon.Image.Dispose();
@@ -1923,7 +1864,7 @@ internal static class JiaoshoujiaLauncher
             if (runningPid > 0)
             {
                 // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled 1.3.3
+                // (for example an older bundle). Restart it so the bundled 1.3.5
                 // plugin can publish the bridge and apply the selected mode.
                 modeBusy = true;
                 modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
