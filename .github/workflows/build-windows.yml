@@ -68,6 +68,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "client mode pill patch failed: $LASTEXITCODE" }
           node ci/patch-fang-plugin.mjs src
           if ($LASTEXITCODE -ne 0) { throw "Fang plugin accel path patch failed: $LASTEXITCODE" }
+          node ci/patch-default-plugins.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "default plugin bootstrap patch failed: $LASTEXITCODE" }
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
 

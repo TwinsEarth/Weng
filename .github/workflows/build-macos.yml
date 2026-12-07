@@ -60,6 +60,7 @@ jobs:
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
           node ci/patch-client-mode-pill.mjs src
           node ci/patch-fang-plugin.mjs src
+          node ci/patch-default-plugins.mjs src
           chmod +x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           bash ci/launcher/macos/build.sh src/apps/desktop/launcher
           test -x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper

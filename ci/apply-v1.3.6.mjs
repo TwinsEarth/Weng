@@ -30,18 +30,14 @@ const bothPlatformResources = `      { from: fileURLToPath(new URL('../fang-plug
 
 replaceOnce(windowsOnlyResources, bothPlatformResources, 'Windows-only Fang resources')
 
-// Windows CUA package completion. electron-builder's afterPack already has
-// `resourcesDir` in scope; run completion before the sealed payload check.
-const asarImportBefore = "import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'"
-const asarImportAfter = "import { completeUnpackedNodePackages, prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'"
-if (!text.includes(asarImportAfter)) {
-  replaceOnce(asarImportBefore, asarImportAfter, 'windows asar import')
-}
-const asarVerify = "      if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)"
-const asarComplete = "      if (packagesWindows) await completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)\n"
-if (!text.includes('completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)')) {
-  replaceOnce(asarVerify, `${asarComplete}${asarVerify}`, 'windows asar completion call')
-}
+// Unpack the complete Windows CUA package, not only native/bin. Electron's
+// resolver otherwise sees the physical package directory without package.json
+// and fails with "Cannot find package '@deepseek-ai/dsh-cua-windows'".
+replaceOnce(
+  "    '**/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*']",
+  "    '**/node_modules/@deepseek-ai/dsh-cua-windows/**/*']",
+  'CUA package unpack glob',
+)
 
 fs.writeFileSync(file, text)
 
