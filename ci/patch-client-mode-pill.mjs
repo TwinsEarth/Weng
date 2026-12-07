@@ -15,11 +15,17 @@ const pluginDir = path.join(appDir, 'fang-plugin')
 const clientPath = path.join(pluginDir, 'client.js')
 const packagePath = path.join(pluginDir, 'package.json')
 const preloadPath = path.join(appDir, 'src', 'preload-app.ts')
+const ipcPath = path.join(appDir, 'src', 'ipc.ts')
+const mainPath = path.join(appDir, 'src', 'main.ts')
 const pillSource = path.join(process.cwd(), 'ci', 'preload-mode-pill.ts')
 const pillTarget = path.join(appDir, 'src', 'preload-mode-pill.ts')
+const clientModeSource = path.join(process.cwd(), 'ci', 'client-mode')
+const clientModeTarget = path.join(appDir, 'src', 'client-mode')
+const asarSource = path.join(process.cwd(), 'ci', 'windows-asar-unpack.mjs')
+const asarTarget = path.join(appDir, 'scripts', 'windows-asar-unpack.mjs')
 
 function read(file) {
-  return fs.readFileSync(file, 'utf8')
+  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
 }
 function write(file, text) {
   fs.writeFileSync(file, text)
@@ -79,13 +85,13 @@ if (client.includes(overlayBefore)) client = replaceOnce(client, overlayBefore, 
 
 write(clientPath, client)
 
-// The installer check requires the bundled Fang package to report 1.3.5.
+// The installer check requires the bundled Fang package to report 1.3.6.
 let manifest = read(packagePath)
 if (manifest.includes('"version": "1.3.3"')) {
-  manifest = replaceOnce(manifest, '"version": "1.3.3"', '"version": "1.3.5"', 'Fang package version')
+  manifest = replaceOnce(manifest, '"version": "1.3.3"', '"version": "1.3.6"', 'Fang package version')
   write(packagePath, manifest)
 }
-if (!manifest.includes('"version": "1.3.5"')) throw new Error('client mode pill: Fang package version is not 1.3.5')
+if (!manifest.includes('"version": "1.3.6"')) throw new Error('client mode pill: Fang package version is not 1.3.6')
 
 // Copy the client-owned implementation next to the upstream preload entry.
 fs.copyFileSync(pillSource, pillTarget)
@@ -107,4 +113,84 @@ if (!preload.includes('installClientModePill()')) {
 }
 write(preloadPath, preload)
 
-console.log('client mode pill applied:', clientPath, packagePath, preloadPath, pillTarget)
+// The mode backend and its native helper are client-owned. Copy the controller
+// next to main.ts, then wire IPC and main-process startup. Replacing the Fang
+// plugin in a DSH profile can no longer remove the mode backend.
+fs.cpSync(clientModeSource, clientModeTarget, { recursive: true })
+fs.copyFileSync(asarSource, asarTarget)
+
+let ipc = read(ipcPath)
+if (!ipc.includes('dsh-desktop:dsh-mode-status')) {
+  ipc = replaceOnce(
+    ipc,
+    "  boot: 'dsh-desktop:boot',\n",
+    "  boot: 'dsh-desktop:boot',\n  dshModeStatus: 'dsh-desktop:dsh-mode-status',\n  dshModeSet: 'dsh-desktop:dsh-mode-set',\n  dshModeCancel: 'dsh-desktop:dsh-mode-cancel',\n",
+    'ipc mode channels',
+  )
+}
+write(ipcPath, ipc)
+
+let mainSource = read(mainPath)
+if (!mainSource.includes("from './client-mode/index.ts'")) {
+  mainSource = replaceOnce(
+    mainSource,
+    "import { DesktopBackgroundNotice } from './background-notice.ts'",
+    "import { DesktopBackgroundNotice } from './background-notice.ts'\nimport { createClientModeRuntime, unsupportedClientModeStatus } from './client-mode/index.ts'",
+    'main client mode import',
+  )
+}
+if (!mainSource.includes('createClientModeRuntime(paths.profile)')) {
+  mainSource = replaceOnce(
+    mainSource,
+    '  const manager = new DesktopProjectManager(paths, resources)\n',
+    `  const manager = new DesktopProjectManager(paths, resources)
+  const clientMode = createClientModeRuntime(paths.profile)
+  void clientMode.controller.initialize().catch((error: unknown) => {
+    console.warn('Client mode initialization failed:', error)
+  })
+`,
+    'main client mode controller',
+  )
+}
+if (!mainSource.includes('DESKTOP_IPC.dshModeStatus')) {
+  const register = `  if (clientMode.controller.status().supported) {
+    ipcMain.handle(DESKTOP_IPC.dshModeStatus, (event) => {
+      assertMainApplication(event)
+      return clientMode.controller.status()
+    })
+    ipcMain.handle(DESKTOP_IPC.dshModeSet, async (event, mode: unknown) => {
+      assertMainApplication(event)
+      if (mode !== 'standard' && mode !== 'performance' && mode !== 'hibernate') {
+        return { ...clientMode.controller.status(), ok: false, error: 'invalid-mode' }
+      }
+      return await clientMode.controller.setMode(mode)
+    })
+    ipcMain.handle(DESKTOP_IPC.dshModeCancel, async (event) => {
+      assertMainApplication(event)
+      return await clientMode.controller.cancel()
+    })
+  } else {
+    ipcMain.handle(DESKTOP_IPC.dshModeStatus, (event) => {
+      assertMainApplication(event)
+      return unsupportedClientModeStatus()
+    })
+    ipcMain.handle(DESKTOP_IPC.dshModeSet, (event) => {
+      assertMainApplication(event)
+      return unsupportedClientModeStatus()
+    })
+    ipcMain.handle(DESKTOP_IPC.dshModeCancel, (event) => {
+      assertMainApplication(event)
+      return unsupportedClientModeStatus()
+    })
+  }
+`
+  mainSource = replaceOnce(
+    mainSource,
+    '  installFileActions(assertMainApplication, () => hostUrl)\n',
+    `  installFileActions(assertMainApplication, () => hostUrl)\n${register}`,
+    'main client mode ipc',
+  )
+}
+write(mainPath, mainSource)
+
+console.log('client mode pill applied:', clientPath, packagePath, preloadPath, pillTarget, clientModeTarget, mainPath)

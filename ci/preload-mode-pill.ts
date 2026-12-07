@@ -1,21 +1,26 @@
 /**
  * Client-owned DSH mode pill.
  *
- * The launcher used to be reachable only through the Fang plugin's injected
- * panel. This module lives in the desktop preload instead, so the control
- * belongs to the client shell and survives Fang plugin upgrades. It still
- * talks to the host's stable `/fang/api/dsh-mode` route; when that route is
- * absent the pill hides itself rather than showing a dead control.
+ * The control and its backend live in the Electron client. It calls the
+ * desktop main process over IPC and never depends on the Fang plugin's HTTP
+ * route, profile files, or native helper, so Fang plugin upgrades cannot
+ * remove the mode button or its native helper.
  */
+
+import { ipcRenderer } from 'electron'
+import { DESKTOP_IPC } from './ipc.ts'
 
 type DshMode = 'standard' | 'performance' | 'hibernate'
 
 interface ModeState {
+  ok?: boolean
   mode?: string
   phase?: string
   supported?: boolean
   platform?: string
   progress?: { done?: number; total?: number }
+  error?: string
+  detail?: string
 }
 
 const MODE_ORDER: DshMode[] = ['standard', 'performance', 'hibernate']
@@ -38,7 +43,6 @@ export function installClientModePill(): void {
   if (typeof document === 'undefined') return
   if (document.getElementById('dsh-client-mode-pill')) return
 
-  let authToken = ''
   let state: ModeState | null = null
   let pending: DshMode | '' = ''
   let busy = false
@@ -47,6 +51,8 @@ export function installClientModePill(): void {
   let noteTimer: number | null = null
   let alive = true
   let loading = false
+  let unsupported = false
+  let retryTimer: number | null = null
 
   const dock = document.createElement('div')
   dock.id = 'dsh-client-mode-dock'
@@ -121,71 +127,53 @@ export function installClientModePill(): void {
     noteTimer = window.setTimeout(() => { note.hidden = true; noteTimer = null }, 3500)
   }
 
-  async function ensureToken(): Promise<string> {
-    if (authToken) return authToken
-    try {
-      const res = await fetch('/fang/api/auth-token', { headers: { accept: 'application/json' } })
-      if (res.ok) {
-        const body = await res.json() as { token?: unknown }
-        if (typeof body?.token === 'string') authToken = body.token
-      }
-    } catch { /* older hosts have no bootstrap route */ }
-    return authToken
-  }
-
-  async function request(path: string, init?: RequestInit): Promise<{ status: number; body: Record<string, unknown> | null }> {
-    const headers = new Headers(init?.headers ?? {})
-    headers.set('accept', 'application/json')
-    if (init?.body !== undefined) headers.set('content-type', 'application/json')
-    const token = await ensureToken()
-    if (token) headers.set('x-fang-auth', token)
-    let res = await fetch(path, { ...init, headers })
-    if (res.status === 401) {
-      authToken = ''
-      const fresh = await ensureToken()
-      if (fresh) {
-        headers.set('x-fang-auth', fresh)
-        res = await fetch(path, { ...init, headers })
-      }
-    }
-    let body: Record<string, unknown> | null = null
-    try { body = await res.json() as Record<string, unknown> } catch { /* empty body */ }
-    return { status: res.status, body }
-  }
-
   function stopPoll(): void {
     if (pollTimer !== null) window.clearInterval(pollTimer)
     pollTimer = null
+  }
+
+  function scheduleRetry(): void {
+    if (!alive || unsupported || retryTimer !== null) return
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null
+      void load()
+    }, 2000)
   }
 
   function startPoll(): void {
     stopPoll()
     pollTimer = window.setInterval(() => {
       if (!alive || !busy) { stopPoll(); return }
-      void request('/fang/api/dsh-mode').then((out) => {
+      void ipcRenderer.invoke(DESKTOP_IPC.dshModeStatus).then((next: ModeState) => {
         if (!alive || !busy) return
-        if (out.status === 200 && out.body) { state = out.body; paint() }
-      }).catch(() => { /* transient poll failure */ })
+        state = next
+        paint()
+      }).catch(() => { /* the final setMode result carries the error */ })
     }, 500)
   }
 
   async function load(): Promise<void> {
-    if (!alive || loading || busy) return
+    if (!alive || loading || busy || unsupported) return
     loading = true
     try {
-      const out = await request('/fang/api/dsh-mode')
+      const next = await ipcRenderer.invoke(DESKTOP_IPC.dshModeStatus) as ModeState
       if (!alive) return
-      if (out.status === 200 && out.body && out.body.supported === true
-        && ['win32', 'darwin'].includes(String(out.body.platform))) {
-        state = out.body
-        dock.hidden = false
-        paint()
-      } else {
+      if (next.supported !== true || !['win32', 'darwin'].includes(String(next.platform))) {
+        unsupported = true
         state = null
         dock.hidden = true
+        stopPoll()
+        return
       }
+      state = next
+      dock.hidden = false
+      paint()
     } catch {
-      if (alive) dock.hidden = true
+      /* The main-process handler is installed before the window loads; a
+         rejected invoke here is transient, so retry instead of hiding. */
+      if (!alive) return
+      if (!state) dock.hidden = true
+      scheduleRetry()
     } finally {
       loading = false
     }
@@ -193,9 +181,10 @@ export function installClientModePill(): void {
 
   async function cancel(): Promise<void> {
     try {
-      const out = await request('/fang/api/dsh-mode/cancel', { method: 'POST', body: '{}' })
-      if (out.status === 202) showNote('正在取消并回滚模式…', 'info')
-      else showNote(String(out.body?.detail || out.body?.error || '取消失败'), 'bad')
+      const next = await ipcRenderer.invoke(DESKTOP_IPC.dshModeCancel) as ModeState
+      state = next
+      if (next.error === 'cancelled' || next.phase === 'idle') showNote('正在取消并回滚模式…', 'info')
+      else showNote(String(next.detail || next.error || '取消失败'), 'bad')
     } catch (error) {
       showNote(String((error as Error)?.message ?? error), 'bad')
     }
@@ -204,16 +193,16 @@ export function installClientModePill(): void {
   async function commit(target: DshMode): Promise<void> {
     startPoll()
     try {
-      const out = await request('/fang/api/dsh-mode', { method: 'POST', body: JSON.stringify({ mode: target }) })
-      if (out.status === 200 && out.body?.ok === true) {
-        state = out.body
+      const next = await ipcRenderer.invoke(DESKTOP_IPC.dshModeSet, target) as ModeState
+      state = next
+      if (next.ok === true) {
         showNote(`已切换到「${MODE_UI[target].label}」模式`, 'ok')
-      } else if (out.body?.error === 'cancelled') {
+      } else if (next.error === 'cancelled') {
         showNote('已取消切换，模式未改变', 'info')
-      } else if (String(out.body?.error ?? '').startsWith('auto-rollback:')) {
+      } else if (String(next.error ?? '').startsWith('auto-rollback:')) {
         showNote('切换失败，已自动回滚', 'bad')
       } else {
-        showNote(String(out.body?.detail || out.body?.error || `切换失败（${out.status}）`), 'bad')
+        showNote(String(next.detail || next.error || '切换失败'), 'bad')
       }
     } catch (error) {
       showNote(String((error as Error)?.message ?? error), 'bad')
@@ -240,7 +229,11 @@ export function installClientModePill(): void {
       await cancel()
       return
     }
-    if (!state || state.supported !== true) return
+    if (!state || state.supported !== true) {
+      showNote('模式服务尚未就绪，正在重试…', 'info')
+      void load()
+      return
+    }
     const current = normalizeMode(state.mode)
     const target: DshMode = state.phase === 'degraded'
       ? 'standard'
