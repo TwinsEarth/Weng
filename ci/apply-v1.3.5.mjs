@@ -31,4 +31,15 @@ const bothPlatformResources = `      { from: fileURLToPath(new URL('../fang-plug
 replaceOnce(windowsOnlyResources, bothPlatformResources, 'Windows-only Fang resources')
 
 fs.writeFileSync(file, text)
-console.log('v1.3.5 overlay applied:', file)
+
+// Xcode 16.4 / Swift 6 rejects capturing the actor-isolated `enclosing`
+// wrapper inside the WindowGeometry.resolve closure. Read its bounds first and
+// capture the Sendable CGRect instead.
+const axWorkerFile = path.join(root, 'packages', 'experimental', 'cua-macos', 'native', 'Sources', 'CuaNative', 'AXWorker.swift')
+let axWorker = fs.readFileSync(axWorkerFile, 'utf8')
+const captureEnclosing = 'window = try WindowGeometry.resolve(owner: identity, windowID: enclosing.id) { try ax().bounds(enclosing.element) }'
+const captureBounds = 'let enclosingBounds = try ax().bounds(enclosing.element)\n                window = try WindowGeometry.resolve(owner: identity, windowID: enclosing.id) { enclosingBounds }'
+if (!axWorker.includes(captureEnclosing)) throw new Error('v1.3.5 overlay: missing AXWorker enclosing capture')
+axWorker = axWorker.replace(captureEnclosing, captureBounds)
+fs.writeFileSync(axWorkerFile, axWorker)
+console.log('v1.3.5 overlay applied:', file, axWorkerFile)
