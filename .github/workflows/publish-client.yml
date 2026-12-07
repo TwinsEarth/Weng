@@ -80,9 +80,9 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
-          for side in release/win release/mac; do
-            test -f "$side/manifest.json"
-            node -e "const m=require('./$side/manifest.json'); if (m.commit !== process.env.EXPECTED_SHA) { console.error('$side commit '+m.commit+' != '+process.env.EXPECTED_SHA); process.exit(1) }"
+          for manifest in release/win/manifest-win-x64.json release/mac/manifest-mac-arm64.json; do
+            test -f "$manifest"
+            node -e "const m=require('./$manifest'); if (m.commit !== process.env.EXPECTED_SHA) { console.error('$manifest commit '+m.commit+' != '+process.env.EXPECTED_SHA); process.exit(1) }"
           done
 
       - name: Create draft release
