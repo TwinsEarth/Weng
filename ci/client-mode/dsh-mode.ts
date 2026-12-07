@@ -65,8 +65,9 @@ export function nextDshMode(mode) {
   return DSH_MODES[(index < 0 ? 0 : index + 1) % DSH_MODES.length]
 }
 
-// Heap math lives in heap-plan.mjs (1..512 GiB validated input; each runtime's
-// measured heap_size_limit remains authoritative). Re-export existing callers.
+// Heap math lives in heap-plan.ts (Host input 1..16 GiB; Fang fork budgets are
+// a separate child-Host contract). Each runtime's measured heap_size_limit
+// remains authoritative. Re-export existing callers.
 export { normalizeHeapGB, heapMiB, buildHeapNodeOptions, rendererHeapFlags } from './heap-plan.ts'
 
 export function isHardProtectedProcess(row, platform = 'win32') {

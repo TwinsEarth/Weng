@@ -1,6 +1,6 @@
 // @ts-nocheck
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// 脚手架+ v1.1.1: V8 heap plan and runtime ceiling probe.
+// 脚手架+ host heap plan and runtime ceiling probe.
 //
 // Boundary (measured, not marketing):
 // - `--max-old-space-size` only sets the V8 old-space budget. Node accepts very
@@ -9,16 +9,16 @@
 //   compression, which caps a single isolate near 4 GiB). The only honest way
 //   to know is to launch the real runtime with the real flags and read
 //   heap_size_limit.
-// - Anything above the effective V8 limit belongs to the archive tier (session
-//   files on disk), not to the JS heap.
+// - The host process contract is 1..16 GiB. Larger capacity belongs to the
+//   archive tier (session files on disk), not to the desktop/Host JS heap.
 import { execFile } from 'node:child_process'
 
 export const HEAP_PRESETS_GB = Object.freeze([8, 12, 16])
 export const HEAP_DEFAULT_GB = 8
 export const HEAP_MIN_GB = 1
-// Validation ceiling only. The selectable runtime ceiling is measured per exe;
-// values above 16 GiB require a successful probe, never a static UI assumption.
-export const HEAP_MAX_GB = 512
+// Host runtime contract. Fang forks have their own 1..512 GiB task budget;
+// they do not share this Host heap.
+export const HEAP_MAX_GB = 16
 export const ARCHIVE_MIN_GB = 16
 export const ARCHIVE_MAX_GB = 512
 
@@ -33,7 +33,7 @@ function integerInRange(value, min, max) {
   return Number.isSafeInteger(amount) && amount >= min && amount <= max ? amount : null
 }
 
-/** Manual V8 heap budget: 1..512 GiB input; runtime probe remains authoritative. */
+/** Host V8 heap budget: 1..16 GiB input; runtime probe remains authoritative. */
 export function normalizeHeapGB(value, fallback = HEAP_DEFAULT_GB) {
   if (value === undefined || value === null || value === '') return fallback
   return integerInRange(value, HEAP_MIN_GB, HEAP_MAX_GB)
@@ -92,8 +92,9 @@ export function evaluateHeapPlan(options = {}) {
     issues.push('swap-risk')
     warnings.push(`请求 ${requested} GiB 超过可用物理内存 ${available} GiB，将触发磁盘交换，性能可能下降`)
   }
-  if (requested > 16 && runtimeLimit !== null) {
-    warnings.push('超过 16 GiB：仅用于已通过实测的独立 Worker；主 Host 不共享该堆')
+  if (requested > HEAP_MAX_GB) {
+    issues.push('host-heap-ceiling')
+    warnings.push(`主 Host 只支持 ${HEAP_MAX_GB} GiB；更大容量请使用归档层，不要抬升 Host 堆`)
   }
   return { requestedGB: requested, effectiveGB: effective, runtimeLimitGB: runtimeLimit, availableGB: available, issues, warnings }
 }

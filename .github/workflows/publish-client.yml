@@ -4,29 +4,64 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, e.g. v1.3.7'
+        description: 'Release tag, e.g. vX.Y.Z'
         required: true
-        default: 'v1.3.7'
       windows_run_id:
         description: 'Windows build run id'
         required: true
       macos_run_id:
         description: 'macOS build run id'
         required: true
+      expected_sha:
+        description: '可选：要求两侧 manifest.json 的 commit 等于该 SHA'
+        required: false
+        default: ''
+      allow_overwrite:
+        description: '允许覆盖已有 Release 资产（默认禁止）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   actions: read
 
+concurrency:
+  group: weng-publish-client-${{ inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
     steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches release.json
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          node -e "const r=require('./ci/release.json'); const expected='v'+r.desktopVersion; if (process.env.INPUT_TAG !== expected) { console.error('tag '+process.env.INPUT_TAG+' != '+expected); process.exit(1) }"
+
+      - name: Derive artifact names
+        id: names
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${INPUT_TAG#v}"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "win=脚手架Plus-$version-win-x64-unsigned" >> "$GITHUB_OUTPUT"
+          echo "mac=脚手架Plus-$version-mac-arm64-unsigned" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+
       - name: Download Windows installer
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.7-win-x64-unsigned
+          name: ${{ steps.names.outputs.win }}
           path: release/win
           run-id: ${{ inputs.windows_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -34,21 +69,67 @@ jobs:
       - name: Download macOS installer
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.7-mac-arm64-unsigned
+          name: ${{ steps.names.outputs.mac }}
           path: release/mac
           run-id: ${{ inputs.macos_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create release and upload assets
+      - name: Verify manifest commit
+        if: inputs.expected_sha != ''
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          for side in release/win release/mac; do
+            test -f "$side/manifest.json"
+            node -e "const m=require('./$side/manifest.json'); if (m.commit !== process.env.EXPECTED_SHA) { console.error('$side commit '+m.commit+' != '+process.env.EXPECTED_SHA); process.exit(1) }"
+          done
+
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.names.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$ALLOW_OVERWRITE" != "true" ]; then
+              echo "release $TAG already exists; set allow_overwrite=true to replace assets" >&2
+              exit 1
+            fi
+            echo "release $TAG exists; overwrite explicitly allowed"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "脚手架+ $TAG" \
+              --notes "客户端安装包与启动器版本均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
+          fi
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.names.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
           ls -lh release/win release/mac
-          gh release create "$TAG" \
-            release/win/*.exe \
-            release/mac/*.dmg \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "脚手架Plus $TAG" \
-            --notes "设置-通用设置-版本与更新新增客户端安装包版本列表与一键更新（蓝/绿/红三态），更新对象为客户端 .exe / .dmg，不更新 Fang 插件。同步包含 v1.3.6 的 macOS 模式 helper 接管、Windows CUA 全包解包与加速核 PATH 修复。安装包与启动器版本均为 ${TAG#v}。"
+          exe=$(find release/win -maxdepth 1 -name '*.exe' -print -quit)
+          dmg=$(find release/mac -maxdepth 1 -name '*.dmg' -print -quit)
+          test -n "$exe"
+          test -n "$dmg"
+          win_asset="jiaoshoujia-plus-${VERSION}-win-x64-unsigned.exe"
+          mac_asset="jiaoshoujia-plus-${VERSION}-mac-arm64-unsigned.dmg"
+          cp "$exe" "release/win/$win_asset"
+          cp "$dmg" "release/mac/$mac_asset"
+          args=("release/win/$win_asset" "release/mac/$mac_asset")
+          for sidecar in release/win/*.sha256 release/mac/*.sha256 release/win/*.json release/mac/*.json; do
+            if [ -f "$sidecar" ]; then args+=("$sidecar"); fi
+          done
+          if [ "$ALLOW_OVERWRITE" = "true" ]; then
+            gh release upload "$TAG" "${args[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release upload "$TAG" "${args[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          echo "draft release $TAG updated; review and publish manually"

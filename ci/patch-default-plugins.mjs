@@ -2,7 +2,7 @@
 // First-launch installation of the default third-party plugin set.
 //
 // The desktop profile is initialized without a package manager. This patch adds
-// a one-time, best-effort `pnpm add <pkg>@latest` bootstrap after the bundled
+// a one-time, best-effort pinned `pnpm add <pkg>@<version>` bootstrap after the bundled
 // Fang fallback is copied, then reconciles dsh.profile.bundles from the
 // installed package manifests. A failed run never blocks Desktop startup and
 // is retried after one day.
@@ -18,7 +18,18 @@ function replaceOnce(from, to, label) {
   text = text.replace(from, to)
 }
 
-replaceOnce("import { join } from 'node:path'", "import { spawnSync } from 'node:child_process'\nimport { dirname, join } from 'node:path'", 'path import')
+replaceOnce("import { join } from 'node:path'", "import { spawn } from 'node:child_process'\nimport { dirname, join } from 'node:path'", 'path import')
+
+replaceOnce(
+  '  rmSync,\n',
+  '  renameSync,\n  rmSync,\n',
+  'fs rename import',
+)
+replaceOnce(
+  '  renameSync,\n  rmSync,\n',
+  '  chmodSync,\n  renameSync,\n  rmSync,\n',
+  'fs chmod import',
+)
 
 replaceOnce(
   "type ProfileManifest = { dsh?: { profile?: { bundles?: string[] } } }",
@@ -28,7 +39,7 @@ replaceOnce(
 
 replaceOnce(
   "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'",
-  "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'\nconst DEFAULT_THIRD_PARTY_PLUGINS = [\n  '@twinsearth/fang-dsh-plugin',\n  '@twinsearth/w2m-dsh-plugin',\n  '@twinsearth/timemachine-dsh-plugin',\n  '@twinsearth/ai-prison-dsh-plugin',\n  '@twinsearth/dsh-2xray',\n  '@xmanrui/dsh-im',\n  'dshmarket',\n]\nconst DEFAULT_PLUGIN_STATE = '.weng-default-plugins.json'",
+  "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'\nconst DEFAULT_THIRD_PARTY_PLUGINS = [\n  '@twinsearth/fang-dsh-plugin',\n  '@twinsearth/w2m-dsh-plugin',\n  '@twinsearth/timemachine-dsh-plugin',\n  '@twinsearth/ai-prison-dsh-plugin',\n  '@twinsearth/dsh-2xray',\n  '@xmanrui/dsh-im',\n  'dshmarket',\n]\nconst DEFAULT_PLUGIN_VERSIONS: Record<string, string> = {\n  '@twinsearth/w2m-dsh-plugin': '3.10.0',\n  '@twinsearth/timemachine-dsh-plugin': '0.2.9',\n  '@twinsearth/ai-prison-dsh-plugin': '2.0.3',\n  '@twinsearth/dsh-2xray': '1.0.0',\n  '@xmanrui/dsh-im': '5.12.0',\n  'dshmarket': '1.86.1',\n}\nconst BUNDLED_PLUGIN = '@twinsearth/fang-dsh-plugin'\nconst DEFAULT_PLUGIN_STATE = '.weng-default-plugins.json'",
   'default plugin list',
 )
 
@@ -44,11 +55,24 @@ replaceOnce(
   'applyRelease call',
 )
 
-// Never replace a newer profile copy with the older bundled fallback.
+// Never replace a newer profile copy with the older bundled fallback. Stage
+// the copy first so a failed cpSync cannot leave a half-installed helper.
 replaceOnce(
-  "  if (sourceVersion !== '' && sourceVersion !== targetVersion) {",
-  "  if (sourceVersion !== '' && (targetVersion === '' || comparePackageVersions(sourceVersion, targetVersion) > 0)) {",
-  'bundled downgrade guard',
+  "  if (sourceVersion !== '' && sourceVersion !== targetVersion) {\n    rmSync(target, { recursive: true, force: true })\n    mkdirSync(join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1)), { recursive: true })\n    cpSync(source, target, { recursive: true })\n  }",
+  "  if (sourceVersion !== '' && (targetVersion === '' || comparePackageVersions(sourceVersion, targetVersion) > 0)) {\n    const parent = join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1))\n    mkdirSync(parent, { recursive: true })\n    const staging = join(parent, `.weng-install-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    const backup = join(parent, `.weng-backup-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    rmSync(staging, { recursive: true, force: true })\n    rmSync(backup, { recursive: true, force: true })\n    cpSync(source, staging, { recursive: true, preserveTimestamps: true })\n    try { renameSync(target, backup) } catch { /* target may not exist */ }\n    try {\n      renameSync(staging, target)\n    } catch (error) {\n      try { renameSync(backup, target) } catch { /* keep the original error */ }\n      throw error\n    }\n    try { rmSync(backup, { recursive: true, force: true }) } catch { /* a locked old copy must not fail the install */ }\n    if (process.platform === 'darwin') {\n      try { chmodSync(join(target, 'native', 'darwin', 'weng-mode-helper'), 0o755) } catch {}\n    }\n  }",
+  'bundled downgrade guard and atomic install',
+)
+
+replaceOnce(
+  "  installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_ENTRY_RESOURCE, BUNDLED_FANG_ENTRY)\n  const manifestPath = join(projectDir, 'package.json')",
+  "  installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_ENTRY_RESOURCE, BUNDLED_FANG_ENTRY)\n  let bundledVersion = ''\n  try {\n    bundledVersion = String((JSON.parse(readFileSync(join(projectDir, 'node_modules', ...BUNDLED_FANG_PLUGIN.split('/'), 'package.json'), 'utf8')) as { version?: unknown }).version ?? '')\n  } catch { /* the copied bundle is best effort */ }\n  const manifestPath = join(projectDir, 'package.json')",
+  'bundled version read',
+)
+
+replaceOnce(
+  "  const bundles = manifest.dsh?.profile?.bundles\n  if (!Array.isArray(bundles) || bundles.includes(BUNDLED_FANG_PLUGIN)) return\n  bundles.push(BUNDLED_FANG_PLUGIN)\n  writeJson(manifestPath, manifest)",
+  "  // EB-06: a bundle declaration without a dependency is a half-install. The\n  // default-plugin bootstrap must see the dependency and skip the online add.\n  if (bundledVersion !== '') {\n    manifest.dependencies = manifest.dependencies ?? {}\n    manifest.dependencies[BUNDLED_FANG_PLUGIN] = bundledVersion\n  }\n  const bundles = manifest.dsh?.profile?.bundles\n  if (!Array.isArray(bundles)) {\n    manifest.dsh = manifest.dsh ?? {}\n    manifest.dsh.profile = manifest.dsh.profile ?? {}\n    manifest.dsh.profile.bundles = [BUNDLED_FANG_PLUGIN]\n  } else if (!bundles.includes(BUNDLED_FANG_PLUGIN)) {\n    bundles.push(BUNDLED_FANG_PLUGIN)\n  }\n  writeJson(manifestPath, manifest)\n  if (bundledVersion !== '') {\n    try {\n      writeJson(join(projectDir, 'bundle-provenance.json'), {\n        [BUNDLED_FANG_PLUGIN]: { version: bundledVersion, source: 'bundled', installedAt: new Date().toISOString() },\n      })\n    } catch { /* provenance is diagnostic; never block first window */ }\n  }",
+  'bundled dependency write',
 )
 
 const functions = String.raw`
@@ -66,8 +90,10 @@ function comparePackageVersions(left: string, right: string): number {
 
 type DefaultPluginState = {
   completed?: boolean
+  startedAt?: string
   installed?: string[]
   failed?: string[]
+  pending?: string[]
   nextRetryAt?: string
 }
 
@@ -95,6 +121,18 @@ function defaultPluginEnv(runtime: { readonly node?: string; readonly nodeBin?: 
   return env
 }
 
+function readInstalledPluginVersion(projectDir: string, name: string): string {
+  try {
+    const manifest = JSON.parse(readFileSync(
+      join(projectDir, 'node_modules', ...name.split('/'), 'package.json'),
+      'utf8',
+    )) as { version?: unknown }
+    return String(manifest.version ?? '')
+  } catch {
+    return ''
+  }
+}
+
 function installedBundleNames(projectDir: string, names: readonly string[]): string[] {
   const bundles: string[] = []
   for (const name of names) {
@@ -109,10 +147,58 @@ function installedBundleNames(projectDir: string, names: readonly string[]): str
   return bundles
 }
 
+function reconcileDefaultBundles(projectDir: string, names: readonly string[]): void {
+  try {
+    const manifest = JSON.parse(readFileSync(join(projectDir, 'package.json'), 'utf8')) as ProfileManifest
+    const bundles = manifest.dsh?.profile?.bundles
+    if (!Array.isArray(bundles)) return
+    for (const name of installedBundleNames(projectDir, names)) {
+      if (!bundles.includes(name)) bundles.push(name)
+    }
+    writeJson(join(projectDir, 'package.json'), manifest)
+  } catch (error) {
+    console.warn('desktop project: default plugin bundle reconciliation failed', error)
+  }
+}
+
+const DEFAULT_PLUGIN_RUNNER = [
+  'const fs = require("node:fs")',
+  'const path = require("node:path")',
+  'const { spawnSync } = require("node:child_process")',
+  'const [projectDir, node, pnpm, statePath, versionsJson, ...names] = process.argv.slice(2)',
+  'const manifestPath = path.join(projectDir, "package.json")',
+  'function readJson(file) { try { return JSON.parse(fs.readFileSync(file, "utf8")) } catch { return undefined } }',
+  'function writeJson(file, value) { fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\\n") }',
+  'let versions = {}',
+  'try { versions = JSON.parse(versionsJson || "{}") } catch { versions = {} }',
+  'const installed = []',
+  'const failed = []',
+  'for (const name of names) {',
+  '  const pinned = typeof versions[name] === "string" ? versions[name] : ""',
+  '  if (!pinned) { failed.push(name); console.warn("default plugin " + name + " has no pinned version; refusing @latest"); continue }',
+  '  const spec = name + "@" + pinned',
+  '  const result = spawnSync(node, [pnpm, "add", spec, "--save-exact", "--prefer-offline"], { cwd: projectDir, env: process.env, encoding: "utf8", timeout: 180000, windowsHide: true })',
+  '  if (result.status === 0) { installed.push(name) } else { failed.push(name); console.warn("default plugin " + name + " install failed: " + String(result.stderr || result.stdout || result.error || "").slice(-400)) }',
+  '}',
+  'const latest = readJson(manifestPath) || {}',
+  'const bundles = latest.dsh && latest.dsh.profile && latest.dsh.profile.bundles',
+  'if (Array.isArray(bundles)) {',
+  '  for (const name of installed) {',
+  '    const pkg = readJson(path.join(projectDir, "node_modules", ...name.split("/"), "package.json"))',
+  '    if (pkg && pkg.dsh && pkg.dsh.bundle !== undefined && !bundles.includes(name)) bundles.push(name)',
+  '  }',
+  '  writeJson(manifestPath, latest)',
+  '}',
+  'const next = { completed: failed.length === 0, installed, failed }',
+  'if (failed.length > 0) next.nextRetryAt = new Date(Date.now() + 86400000).toISOString()',
+  'writeJson(statePath, next)',
+].join('\n')
+
 /**
- * Install the default third-party plugins once, at latest published versions.
- * This is deliberately best effort: a network or build failure is logged and
- * retried after a day, and Desktop still starts with whatever is installed.
+ * Schedule the default third-party plugin bootstrap after the first window is
+ * up. The runner is a detached Node process; the desktop main process never
+ * blocks on pnpm. Bundled Fang is skipped entirely: its profile copy and
+ * package.json dependency are written together by installBundledFangPlugin.
  */
 function installDefaultThirdPartyPlugins(
   projectDir: string,
@@ -128,58 +214,73 @@ function installDefaultThirdPartyPlugins(
   } catch {
     return
   }
-  const dependencies = manifest.dependencies ?? {}
   const state = readDefaultPluginState(projectDir)
   if (state.completed === true) return
   if (state.nextRetryAt !== undefined && Date.parse(state.nextRetryAt) > Date.now()) return
-  const installed: string[] = []
-  const failed: string[] = []
-  const env = defaultPluginEnv(runtime)
+  if (state.startedAt !== undefined && Date.now() - Date.parse(state.startedAt) < 60 * 60 * 1000) return
+  const dependencies = manifest.dependencies ?? {}
+  const pending: string[] = []
   for (const name of DEFAULT_THIRD_PARTY_PLUGINS) {
-    if (dependencies[name] !== undefined) {
-      installed.push(name)
-      continue
+    if (name === BUNDLED_PLUGIN) continue
+    const declared = dependencies[name]
+    const installedVersion = readInstalledPluginVersion(projectDir, name)
+    if (declared !== undefined && installedVersion !== '' && installedVersion === declared) continue
+    pending.push(name)
+  }
+  if (pending.length === 0) {
+    reconcileDefaultBundles(projectDir, DEFAULT_THIRD_PARTY_PLUGINS)
+    try {
+      writeJson(join(projectDir, DEFAULT_PLUGIN_STATE), {
+        completed: true,
+        installed: DEFAULT_THIRD_PARTY_PLUGINS,
+        failed: [],
+      } satisfies DefaultPluginState)
+    } catch (error) {
+      console.warn('desktop project: default plugin state write failed', error)
     }
-    const result = spawnSync(node, [pnpm, 'add', name + '@latest', '--save-exact'], {
+    return
+  }
+  const runnerPath = join(projectDir, '.weng-default-plugins-runner.cjs')
+  const statePath = join(projectDir, DEFAULT_PLUGIN_STATE)
+  try {
+    writeFileSync(runnerPath, DEFAULT_PLUGIN_RUNNER, 'utf8')
+    writeJson(statePath, {
+      completed: false,
+      startedAt: new Date().toISOString(),
+      pending,
+    } satisfies DefaultPluginState)
+  } catch (error) {
+    console.warn('desktop project: default plugin runner write failed', error)
+    return
+  }
+  try {
+    const child = spawn(node, [
+      runnerPath,
+      projectDir,
+      node,
+      pnpm,
+      statePath,
+      JSON.stringify(DEFAULT_PLUGIN_VERSIONS),
+      ...pending,
+    ], {
       cwd: projectDir,
-      env,
-      encoding: 'utf8',
-      timeout: 180_000,
+      env: defaultPluginEnv(runtime),
+      detached: true,
+      stdio: 'ignore',
       windowsHide: true,
     })
-    if (result.status === 0) {
-      installed.push(name)
-    } else {
-      failed.push(name)
-      const detail = String(result.stderr ?? result.stdout ?? result.error ?? '').trim().slice(-400)
-      console.warn('desktop project: default plugin ' + name + ' install failed: ' + detail)
-    }
-  }
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ProfileManifest
-    const bundles = manifest.dsh?.profile?.bundles
-    if (Array.isArray(bundles)) {
-      for (const name of installedBundleNames(projectDir, installed)) {
-        if (!bundles.includes(name)) bundles.push(name)
-      }
-      writeJson(manifestPath, manifest)
-    }
+    child.unref()
   } catch (error) {
-    console.warn('desktop project: default plugin bundle reconciliation failed', error)
-  }
-  const nextState: DefaultPluginState = {
-    completed: failed.length === 0,
-    installed,
-    failed,
-    ...failed.length === 0 ? {} : { nextRetryAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() },
-  }
-  try {
-    writeJson(join(projectDir, DEFAULT_PLUGIN_STATE), nextState)
-  } catch (error) {
-    console.warn('desktop project: default plugin state write failed', error)
+    console.warn('desktop project: default plugin runner spawn failed', error)
+    try {
+      writeJson(statePath, {
+        completed: false,
+        failed: pending,
+        nextRetryAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      } satisfies DefaultPluginState)
+    } catch { /* the next first-window attempt can still retry */ }
   }
 }
-
 `
 
 replaceOnce(
@@ -190,3 +291,4 @@ replaceOnce(
 
 fs.writeFileSync(file, text)
 console.log('default plugins patch applied:', file)
+

@@ -1,6 +1,7 @@
 /** Signed-out client installer discovery and one-click download from public GitHub Releases. */
 
-import { createWriteStream } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -17,6 +18,7 @@ export interface ClientReleaseAsset {
   readonly name: string
   readonly url: string
   readonly size: number
+  readonly digest?: string
 }
 
 /** One public release with the installer selected for this platform and architecture. */
@@ -47,6 +49,7 @@ export interface ClientUpdateProgress {
 interface GithubAsset {
   readonly name?: unknown
   readonly size?: unknown
+  readonly digest?: unknown
   readonly browser_download_url?: unknown
 }
 
@@ -88,6 +91,16 @@ function isAllowedAssetUrl(value: string): boolean {
   }
 }
 
+function isSha256Digest(value: unknown): value is string {
+  return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/iu.test(value)
+}
+
+async function sha256File(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  await pipeline(createReadStream(file), hash)
+  return `sha256:${hash.digest('hex')}`
+}
+
 function selectAsset(release: GithubRelease, platform: NodeJS.Platform, arch: string): ClientReleaseAsset | undefined {
   const pattern = platform === 'win32'
     ? /-win-x64-unsigned\.exe$/iu
@@ -99,7 +112,8 @@ function selectAsset(release: GithubRelease, platform: NodeJS.Platform, arch: st
     if (typeof candidate.name !== 'string' || !pattern.test(candidate.name)) continue
     if (typeof candidate.browser_download_url !== 'string' || !isAllowedAssetUrl(candidate.browser_download_url)) continue
     const size = typeof candidate.size === 'number' && Number.isSafeInteger(candidate.size) ? candidate.size : 0
-    return { name: candidate.name, url: candidate.browser_download_url, size }
+    const digest = isSha256Digest(candidate.digest) ? candidate.digest : undefined
+    return { name: candidate.name, url: candidate.browser_download_url, size, ...(digest === undefined ? {} : { digest }) }
   }
   return undefined
 }
@@ -191,6 +205,13 @@ export async function downloadClientUpdate(
   if (release.asset.size > 0 && written.size !== release.asset.size) {
     await rm(target, { force: true })
     throw new Error('client update: downloaded installer size does not match the release asset')
+  }
+  if (release.asset.digest !== undefined) {
+    const actualDigest = await sha256File(target)
+    if (actualDigest !== release.asset.digest) {
+      await rm(target, { force: true })
+      throw new Error('client update: downloaded installer SHA-256 does not match the GitHub asset digest')
+    }
   }
   report({ phase: 'opening', version, percent: 100 })
   const failure = await shell.openPath(target)

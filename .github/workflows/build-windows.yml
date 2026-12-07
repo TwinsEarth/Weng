@@ -2,6 +2,19 @@ name: 脚手架+ Windows 安装包
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: '创建草稿 Release（仍需人工发布）'
+        type: boolean
+        default: false
+      allow_overwrite:
+        description: '允许覆盖已有 Release 资产（默认禁止）'
+        type: boolean
+        default: false
+      expected_sha:
+        description: '可选：要求当前提交等于该 SHA'
+        type: string
+        default: ''
   push:
     branches: [main]
     paths:
@@ -11,11 +24,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: weng-windows-${{ github.ref }}-${{ github.event.inputs.expected_sha || github.sha }}
+  cancel-in-progress: false
+
 jobs:
   build-windows-x64:
     name: Build unsigned NSIS installer
     runs-on: windows-latest
     timeout-minutes: 180
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      artifact: ${{ steps.release.outputs.artifact }}
     env:
       CI: '1'
       DSH_DESKTOP_UNSIGNED: '1'
@@ -27,11 +47,21 @@ jobs:
       - name: Checkout build recipe
         uses: actions/checkout@v4
 
+      - name: Read release config
+        id: release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Get-Content ci/release.json -Raw | ConvertFrom-Json
+          "version=$($release.desktopVersion)" >> $env:GITHUB_OUTPUT
+          "artifact=脚手架Plus-$($release.desktopVersion)-win-x64-unsigned" >> $env:GITHUB_OUTPUT
+
       - name: Fetch deepseek-harness at pinned commit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $sha = '841f76d3c51966375ebed9b25512ebce4ac02079'
+          $release = Get-Content ci/release.json -Raw | ConvertFrom-Json
+          $sha = $release.upstreamCommit
           git init src
           git -C src remote add origin https://github.com/deepseek-ai/deepseek-harness.git
           git -C src fetch --depth 1 origin $sha
@@ -42,7 +72,8 @@ jobs:
           } else {
             git -C src checkout --detach FETCH_HEAD
           }
-          git -C src rev-parse HEAD
+          $actual = (git -C src rev-parse HEAD).Trim()
+          if ($actual -ne $sha) { throw "upstream commit mismatch: $actual != $sha" }
 
       - name: Apply 脚手架+ branding patch
         shell: pwsh
@@ -54,23 +85,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "v1.2.3 naming patch failed: $LASTEXITCODE" }
           git -C src apply --verbose ..\ci\patches\0003-bundled-fang-plugin.patch
           if ($LASTEXITCODE -ne 0) { throw "bundled plugin patch failed: $LASTEXITCODE" }
-          node ci/apply-v1.3.8.mjs src
-          if ($LASTEXITCODE -ne 0) { throw "v1.3.8 overlay failed: $LASTEXITCODE" }
+          node ci/apply-release.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "release overlay failed: $LASTEXITCODE" }
+          node ci/apply-heap-contract.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "heap contract failed: $LASTEXITCODE" }
           if (-not (Select-String -Path src\apps\desktop\src\main.ts -Pattern 'JIAOSHOUJIA_INSTANCE_ID' -Quiet)) {
             throw 'branding patch did not reach main.ts'
           }
           New-Item -ItemType Directory -Force src/apps/desktop/launcher | Out-Null
           Copy-Item ci/launcher/JiaoshoujiaLauncher.cs src/apps/desktop/launcher/JiaoshoujiaLauncher.cs
           Copy-Item 'ci/launcher/性能模式—启动器.ico' 'src/apps/desktop/launcher/性能模式—启动器.ico'
+          Copy-Item ci/archive src/apps/desktop/launcher/archive -Recurse
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
+          node ci/normalize-fang-version.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "Fang version normalize failed: $LASTEXITCODE" }
           node ci/patch-client-mode-pill.mjs src
           if ($LASTEXITCODE -ne 0) { throw "client mode pill patch failed: $LASTEXITCODE" }
           node ci/patch-fang-plugin.mjs src
           if ($LASTEXITCODE -ne 0) { throw "Fang plugin accel path patch failed: $LASTEXITCODE" }
+          node ci/patch-fang-heap-contract.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "Fang heap contract patch failed: $LASTEXITCODE" }
           node ci/patch-default-plugins.mjs src
-          node ci/patch-client-update.mjs src
           if ($LASTEXITCODE -ne 0) { throw "default plugin bootstrap patch failed: $LASTEXITCODE" }
+          node ci/patch-client-update.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "client update patch failed: $LASTEXITCODE" }
+          node ci/version-gate.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "version gate failed: $LASTEXITCODE" }
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
 
@@ -172,11 +213,14 @@ jobs:
         if: success()
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Get-Content ci/release.json -Raw | ConvertFrom-Json
           $dir = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
           $exe = @(Get-ChildItem -Path $dir -Filter *.exe -ErrorAction Stop)
           if ($exe.Count -ne 1) { throw "expected exactly one installer, found $($exe.Count)" }
-          if ($exe[0].Name -notlike '脚手架Plus-1.3.8-win-x64-unsigned.exe') {
-            throw "unexpected installer name: $($exe[0].Name)"
+          $expectedName = "脚手架Plus-$($release.desktopVersion)-win-x64-unsigned.exe"
+          if ($exe[0].Name -ne $expectedName) {
+            throw "unexpected installer name: $($exe[0].Name), expected $expectedName"
           }
           if ($exe[0].Length -lt 100MB) { throw "installer too small: $($exe[0].Length)" }
           $appExe = Join-Path $dir 'win-unpacked\DeepSeek Harness.exe'
@@ -184,21 +228,51 @@ jobs:
           $launcherExe = Join-Path (Split-Path -LiteralPath $appExe) '性能模式—启动器.exe'
           if (-not (Test-Path -LiteralPath $launcherExe)) { throw "launcher missing: $launcherExe" }
           $launcherVersion = (Get-Item -LiteralPath $launcherExe).VersionInfo.FileVersion
-          if ($launcherVersion -notlike '1.3.8*') { throw "launcher version mismatch: $launcherVersion" }
+          if ($launcherVersion -notlike "$($release.desktopVersion)*") { throw "launcher version mismatch: $launcherVersion" }
           $plugin = Join-Path (Split-Path -LiteralPath $appExe) 'resources\fang-plugin\package.json'
           if (-not (Test-Path -LiteralPath $plugin)) { throw "Fang plugin missing: $plugin" }
-          if (-not (Select-String -LiteralPath $plugin -Pattern '"version": "1.3.6"' -Quiet)) {
-            throw 'Fang plugin version mismatch'
+          if (-not (Select-String -LiteralPath $plugin -Pattern "`"version`": `"$($release.fangPackageVersion)`"" -Quiet)) {
+            throw 'Fang plugin package version mismatch'
           }
+          $types = Join-Path (Split-Path -LiteralPath $appExe) 'resources\fang-plugin\src\kernel\types.mjs'
+          if (-not (Test-Path -LiteralPath $types)) { throw "Fang types.mjs missing: $types" }
+          if (-not (Select-String -LiteralPath $types -Pattern "FANG_VERSION = '$($release.fangPackageVersion)'" -Quiet)) {
+            throw 'Fang kernel FANG_VERSION mismatch'
+          }
+          $archive = Join-Path (Split-Path -LiteralPath $appExe) 'archive\archive-instance.ps1'
+          if (-not (Test-Path -LiteralPath $archive)) {
+            $archive = Join-Path (Split-Path -LiteralPath $appExe) 'resources\archive\archive-instance.ps1'
+          }
+          if (-not (Test-Path -LiteralPath $archive)) { throw "archive engine missing" }
           $exe[0] | Select-Object FullName, Length
           Get-Item -LiteralPath $appExe, $launcherExe | Select-Object Name, Length
+
+      - name: Generate release manifest
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Get-Content ci/release.json -Raw | ConvertFrom-Json
+          $dir = 'src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
+          $exe = @(Get-ChildItem -Path $dir -Filter *.exe -ErrorAction Stop)[0].FullName
+          New-Item -ItemType Directory -Force dist | Out-Null
+          node ci/release-manifest.mjs --version $release.desktopVersion --platform win-x64 --artifact $exe --out dist --commit $env:GITHUB_SHA --asset-name "jiaoshoujia-plus-$($release.desktopVersion)-win-x64-unsigned.exe" --manifest-name manifest-win-x64.json
+          if ($LASTEXITCODE -ne 0) { throw "release manifest failed: $LASTEXITCODE" }
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item -LiteralPath $exe release-assets
+          Copy-Item dist/*.sha256 release-assets
+          Copy-Item dist/manifest-win-x64.json release-assets
+          Get-ChildItem release-assets | Select-Object Name, Length
 
       - name: Upload installer
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: 脚手架Plus-1.3.8-win-x64-unsigned
-          path: src/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/*.exe
+          name: ${{ steps.release.outputs.artifact }}
+          path: |
+            release-assets/*.exe
+            release-assets/*.sha256
+            release-assets/manifest-win-x64.json
           if-no-files-found: error
           retention-days: 14
 
@@ -215,36 +289,71 @@ jobs:
 
   publish:
     needs: build-windows-x64
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
     permissions:
       contents: write
     steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Assert requested commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "$GITHUB_SHA" ]; then
+            echo "expected_sha=$EXPECTED_SHA does not match github.sha=$GITHUB_SHA" >&2
+            exit 1
+          fi
+
       - name: Download installer
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.8-win-x64-unsigned
+          name: ${{ needs.build-windows-x64.outputs.artifact }}
           path: dist
 
-      - name: Ensure v1.3.8 release
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-windows-x64.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          if ! gh release view v1.3.8 --repo TwinsEarth/Weng >/dev/null 2>&1; then
-            gh release create v1.3.8 --repo TwinsEarth/Weng \
-              --title '脚手架+ v1.3.8' \
-              --notes 'Windows 标题栏的“还原点”入口移入“应用”菜单，与“开发者工具”并列；保留设置-通用-版本与更新中的客户端安装包列表与一键更新。安装包与启动器均为 1.3.8。'
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$ALLOW_OVERWRITE" != "true" ]; then
+              echo "release $tag already exists; set allow_overwrite=true to replace assets" >&2
+              exit 1
+            fi
+            echo "release $tag exists; overwrite explicitly allowed"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "脚手架+ $tag" \
+              --notes "Windows 标题栏的“还原点”入口移入“应用”菜单。此 Release 由工作流创建为草稿，需人工审阅后发布。安装包与启动器均为 $VERSION。"
           fi
 
-      - name: Upload release asset
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-windows-x64.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          src=$(find dist -maxdepth 1 -name '*.exe' -print -quit)
-          test -n "$src"
-          cp "$src" 'dist/jiaoshoujia-plus-1.3.8-win-x64-unsigned.exe'
-          gh release upload v1.3.8 'dist/jiaoshoujia-plus-1.3.8-win-x64-unsigned.exe' \
-            --repo TwinsEarth/Weng --clobber
-
-
+          tag="v$VERSION"
+          exe=$(find dist -maxdepth 1 -name '*.exe' -print -quit)
+          sha=$(find dist -maxdepth 1 -name '*.sha256' -print -quit)
+          test -n "$exe"
+          test -n "$sha"
+          asset="jiaoshoujia-plus-${VERSION}-win-x64-unsigned.exe"
+          cp "$exe" "dist/$asset"
+          args=("dist/$asset" "$sha" dist/manifest-win-x64.json)
+          if [ "$ALLOW_OVERWRITE" = "true" ]; then
+            gh release upload "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release upload "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          echo "draft release $tag updated; review and publish manually"

@@ -8,8 +8,10 @@
 // 0002-v1.2.3-naming.patch and fails loudly if the expected lines move.
 import fs from 'node:fs'
 import path from 'node:path'
+import { loadRelease } from './release-config.mjs'
 
 const root = process.argv[2] ?? 'src'
+const release = loadRelease(process.cwd())
 const file = path.join(root, 'apps', 'desktop', 'scripts', 'electron-builder-config.mjs')
 let text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
 
@@ -18,8 +20,8 @@ function replaceOnce(from, to, label) {
   text = text.replace(from, to)
 }
 
-replaceOnce("version: '1.2.3'", "version: '1.3.8'", 'release version')
-replaceOnce('脚手架Plus-1.2.3-', '脚手架Plus-1.3.8-', 'artifact name')
+replaceOnce("version: '1.2.3'", `version: '${release.desktopVersion}'`, 'release version')
+replaceOnce('脚手架Plus-1.2.3-', `脚手架Plus-${release.desktopVersion}-`, 'artifact name')
 
 const windowsOnlyResources = `      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../fang-plugin', import.meta.url)), to: 'fang-plugin' }] : []),
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../fang-web-entry', import.meta.url)), to: 'fang-web-entry' }] : []),`
@@ -30,6 +32,14 @@ const bothPlatformResources = `      { from: fileURLToPath(new URL('../fang-plug
 
 replaceOnce(windowsOnlyResources, bothPlatformResources, 'Windows-only Fang resources')
 
+// P0-05: ship the archive engine beside the launcher so the UI can invoke a
+// real tar/manifest pipeline instead of exposing an inert ArchiveGB field.
+replaceOnce(
+  "    extraFiles: packagesWindows\n      ? [{ from: fileURLToPath(new URL('../launcher/性能模式—启动器.exe', import.meta.url)), to: '性能模式—启动器.exe' }]\n      : [],",
+  "    extraFiles: packagesWindows\n      ? [\n          { from: fileURLToPath(new URL('../launcher/性能模式—启动器.exe', import.meta.url)), to: '性能模式—启动器.exe' },\n          { from: fileURLToPath(new URL('../launcher/archive', import.meta.url)), to: 'archive' },\n        ]\n      : [],",
+  'launcher extraFiles archive',
+)
+
 // Unpack the complete Windows CUA package, not only native/bin. Electron's
 // resolver otherwise sees the physical package directory without package.json
 // and fails with "Cannot find package '@deepseek-ai/dsh-cua-windows'".
@@ -38,6 +48,26 @@ replaceOnce(
   "    '**/node_modules/@deepseek-ai/dsh-cua-windows/**/*']",
   'CUA package unpack glob',
 )
+
+// Re-run the generic package-completion pass before verification. The CUA glob
+// above fixes one package; this pass prevents the same missing package.json/lib
+// failure for any other partially unpacked native package.
+const asarImport = "import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'"
+if (text.includes(asarImport)) {
+  replaceOnce(
+    asarImport,
+    "import { completeUnpackedNodePackages, prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'",
+    'ASAR completion import',
+  )
+}
+const asarVerify = "      if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)"
+if (text.includes(asarVerify) && !text.includes('completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)')) {
+  replaceOnce(
+    asarVerify,
+    "      if (packagesWindows) await completeUnpackedNodePackages(buildPaths.dsh, resourcesDir)\n" + asarVerify,
+    'ASAR completion call',
+  )
+}
 
 fs.writeFileSync(file, text)
 
@@ -116,4 +146,4 @@ for (const [current, added] of [
 }
 fs.writeFileSync(localeFile, locale)
 
-console.log('v1.3.8 overlay applied:', file, axWorkerFile, mainFile, preloadMenuFile, localeFile)
+console.log('release overlay applied:', release.desktopVersion, file, axWorkerFile, mainFile, preloadMenuFile, localeFile)

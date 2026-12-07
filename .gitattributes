@@ -1,3 +1,6 @@
 * text=auto
 ci/patches/* -text
 ci/launcher/*.cs text eol=crlf
+ci/launcher/macos/*.sh text eol=lf
+ci/launcher/macos/*.swift text eol=lf
+ci/launcher/macos/*.html text eol=lf

@@ -2,15 +2,35 @@ name: 脚手架+ macOS Apple Silicon 安装包
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: '创建草稿 Release（仍需人工发布）'
+        type: boolean
+        default: false
+      allow_overwrite:
+        description: '允许覆盖已有 Release 资产（默认禁止）'
+        type: boolean
+        default: false
+      expected_sha:
+        description: '可选：要求当前提交等于该 SHA'
+        type: string
+        default: ''
 
 permissions:
   contents: read
+
+concurrency:
+  group: weng-macos-${{ github.ref }}-${{ github.event.inputs.expected_sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   build-macos-arm64:
     name: Build unsigned macOS arm64 DMG
     runs-on: macos-15
     timeout-minutes: 180
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      artifact: ${{ steps.release.outputs.artifact }}
     env:
       CI: '1'
       DSH_DESKTOP_UNSIGNED: '1'
@@ -22,6 +42,16 @@ jobs:
       - name: Checkout build recipe
         uses: actions/checkout@v4
 
+      - name: Read release config
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node ci/release-version.mjs)
+          artifact=$(node -e "const r=require('./ci/release.json');process.stdout.write('脚手架Plus-'+r.desktopVersion+'-mac-arm64-unsigned')")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+
       - name: Assert Apple Silicon runner
         shell: bash
         run: test "$(uname -m)" = 'arm64'
@@ -30,7 +60,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha='841f76d3c51966375ebed9b25512ebce4ac02079'
+          sha=$(node -e "const r=require('./ci/release.json');process.stdout.write(r.upstreamCommit)")
           git init src
           git -C src remote add origin https://github.com/deepseek-ai/deepseek-harness.git
           if git -C src fetch --depth 1 origin "$sha"; then
@@ -48,20 +78,25 @@ jobs:
           git -C src apply --verbose ../ci/patches/0001-jiaoshoujia-plus-branding.patch
           git -C src apply --verbose ../ci/patches/0002-v1.2.3-naming.patch
           git -C src apply --verbose ../ci/patches/0003-bundled-fang-plugin.patch
-          node ci/apply-v1.3.7.mjs src
+          node ci/apply-release.mjs src
+          node ci/apply-heap-contract.mjs src
           grep -q 'JIAOSHOUJIA_INSTANCE_ID' src/apps/desktop/src/main.ts
 
       - name: Bundle Fang plugin and build macOS launcher
         shell: bash
         run: |
           set -euo pipefail
+          node ci/apply-launcher-version.mjs
           mkdir -p src/apps/desktop/launcher
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
+          node ci/normalize-fang-version.mjs src
           node ci/patch-client-mode-pill.mjs src
           node ci/patch-fang-plugin.mjs src
+          node ci/patch-fang-heap-contract.mjs src
           node ci/patch-default-plugins.mjs src
           node ci/patch-client-update.mjs src
+          node ci/version-gate.mjs src
           chmod +x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           bash ci/launcher/macos/build.sh src/apps/desktop/launcher
           test -x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
@@ -108,10 +143,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version='${{ steps.release.outputs.version }}'
           root='src/apps/desktop/.desktop-build/targets/mac-arm64'
           dmg=$(find "$root/unsigned-artifacts" -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$dmg"
-          test "$(basename "$dmg")" = '脚手架Plus-1.3.7-mac-arm64-unsigned.dmg'
+          test "$(basename "$dmg")" = "脚手架Plus-$version-mac-arm64-unsigned.dmg"
           test "$(stat -f%z "$dmg")" -gt 100000000
           app=$(find "$root/unsigned-artifacts" -maxdepth 2 -name '*.app' -print -quit)
           test -n "$app"
@@ -119,13 +155,14 @@ jobs:
           test -x "$app/Contents/MacOS/DeepSeek Harness"
           file "$app/Contents/MacOS/DeepSeek Harness" | grep -q 'arm64'
           test -f "$app/Contents/Resources/fang-plugin/package.json"
-          grep -q '"version": "1.3.6"' "$app/Contents/Resources/fang-plugin/package.json"
+          grep -q "\"version\": \"$version\"" "$app/Contents/Resources/fang-plugin/package.json"
+          grep -q "FANG_VERSION = '$version'" "$app/Contents/Resources/fang-plugin/src/kernel/types.mjs"
           test -x "$app/Contents/Resources/fang-plugin/native/darwin/weng-mode-helper"
           test -f "$app/Contents/Resources/fang-web-entry/package.json"
           test -d "$app/Contents/Resources/launcher/性能模式—启动器.app"
           test -x "$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器"
           launcher_plist="$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$launcher_plist")" = '1.3.7'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$launcher_plist")" = "$version"
           helper_root="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64"
           test -f "$helper_root/current.json"
           helper_app=$(find "$helper_root" -maxdepth 2 -name 'DSH Computer Use.app' -type d -print -quit)
@@ -135,46 +172,99 @@ jobs:
           hdiutil verify "$dmg"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
 
+      - name: Generate release manifest
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          version='${{ steps.release.outputs.version }}'
+          dmg='${{ steps.verify.outputs.dmg }}'
+          mkdir -p dist
+          node ci/release-manifest.mjs --version "$version" --platform mac-arm64 --artifact "$dmg" --out dist --commit "$GITHUB_SHA" --asset-name "jiaoshoujia-plus-$version-mac-arm64-unsigned.dmg" --manifest-name manifest-mac-arm64.json
+          mkdir -p release-assets
+          cp "$dmg" release-assets/
+          cp dist/*.sha256 dist/manifest-mac-arm64.json release-assets/
+          ls -lh release-assets
+
       - name: Upload DMG
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: 脚手架Plus-1.3.7-mac-arm64-unsigned
-          path: src/apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/*.dmg
+          name: ${{ steps.release.outputs.artifact }}
+          path: |
+            release-assets/*.dmg
+            release-assets/*.sha256
+            release-assets/manifest-mac-arm64.json
           if-no-files-found: error
           retention-days: 14
 
   publish:
     needs: build-macos-arm64
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
     permissions:
       contents: write
     steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Assert requested commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "$GITHUB_SHA" ]; then
+            echo "expected_sha=$EXPECTED_SHA does not match github.sha=$GITHUB_SHA" >&2
+            exit 1
+          fi
+
       - name: Download DMG
         uses: actions/download-artifact@v4
         with:
-          name: 脚手架Plus-1.3.7-mac-arm64-unsigned
+          name: ${{ needs.build-macos-arm64.outputs.artifact }}
           path: dist
 
-      - name: Ensure v1.3.7 release
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-macos-arm64.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          if ! gh release view v1.3.7 --repo TwinsEarth/Weng >/dev/null 2>&1; then
-            gh release create v1.3.7 --repo TwinsEarth/Weng \
-              --title '脚手架+ v1.3.7' \
-              --notes '设置-通用设置-版本与更新新增客户端安装包版本列表与一键更新：蓝色为最新、绿色为可更新、红色为超过 7 天且落后 3 个补丁版本；更新对象为客户端安装包（Windows .exe / macOS .dmg），不更新 Fang 插件。安装包与启动器均为 1.3.7。'
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$ALLOW_OVERWRITE" != "true" ]; then
+              echo "release $tag already exists; set allow_overwrite=true to replace assets" >&2
+              exit 1
+            fi
+            echo "release $tag exists; overwrite explicitly allowed"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "脚手架+ $tag" \
+              --notes "Windows 标题栏的“还原点”入口移入“应用”菜单。此 Release 由工作流创建为草稿，需人工审阅后发布。安装包与启动器均为 $VERSION。"
           fi
-      - name: Upload release asset
+
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-macos-arm64.outputs.version }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          src=$(find dist -maxdepth 1 -name '*.dmg' -print -quit)
-          test -n "$src"
-          cp "$src" 'dist/jiaoshoujia-plus-1.3.7-mac-arm64-unsigned.dmg'
-          gh release upload v1.3.7 'dist/jiaoshoujia-plus-1.3.7-mac-arm64-unsigned.dmg' \
-            --repo TwinsEarth/Weng --clobber
-
-
+          tag="v$VERSION"
+          dmg=$(find dist -maxdepth 1 -name '*.dmg' -print -quit)
+          sha=$(find dist -maxdepth 1 -name '*.sha256' -print -quit)
+          test -n "$dmg"
+          test -n "$sha"
+          asset="jiaoshoujia-plus-${VERSION}-mac-arm64-unsigned.dmg"
+          cp "$dmg" "dist/$asset"
+          args=("dist/$asset" "$sha" dist/manifest-mac-arm64.json)
+          if [ "$ALLOW_OVERWRITE" = "true" ]; then
+            gh release upload "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release upload "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          echo "draft release $tag updated; review and publish manually"

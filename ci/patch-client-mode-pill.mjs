@@ -8,8 +8,10 @@
 // ci/preload-mode-pill.ts and wired into the upstream preload entry.
 import fs from 'node:fs'
 import path from 'node:path'
+import { loadRelease } from './release-config.mjs'
 
 const root = process.argv[2] ?? 'src'
+const release = loadRelease(process.cwd())
 const appDir = path.join(root, 'apps', 'desktop')
 const pluginDir = path.join(appDir, 'fang-plugin')
 const clientPath = path.join(pluginDir, 'client.js')
@@ -85,13 +87,13 @@ if (client.includes(overlayBefore)) client = replaceOnce(client, overlayBefore, 
 
 write(clientPath, client)
 
-// The installer check requires the bundled Fang package to report 1.3.6.
-let manifest = read(packagePath)
-if (manifest.includes('"version": "1.3.3"')) {
-  manifest = replaceOnce(manifest, '"version": "1.3.3"', '"version": "1.3.6"', 'Fang package version')
-  write(packagePath, manifest)
+// The release label lives in ci/release.json. The extracted tgz is normalized
+// before this patch, so a mismatch is a build input error, not something to
+// silently rewrite here.
+const manifest = read(packagePath)
+if (!manifest.includes(`"version": "${release.fangPackageVersion}"`)) {
+  throw new Error(`client mode pill: Fang package version is not ${release.fangPackageVersion}`)
 }
-if (!manifest.includes('"version": "1.3.6"')) throw new Error('client mode pill: Fang package version is not 1.3.6')
 
 // Copy the client-owned implementation next to the upstream preload entry.
 fs.copyFileSync(pillSource, pillTarget)

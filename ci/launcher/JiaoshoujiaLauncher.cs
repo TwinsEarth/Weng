@@ -1,4 +1,4 @@
-// 脚手架+ v1.3.8 Launcher
+// 脚手架+ v1.3.9 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.3.8.0")]
-[assembly: AssemblyFileVersion("1.3.8.0")]
+[assembly: AssemblyVersion("1.3.9.0")]
+[assembly: AssemblyFileVersion("1.3.9.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -35,7 +35,9 @@ internal static class JiaoshoujiaLauncher
     // The installer keeps the upstream executable filename; product branding lives in productName.
     private const string ExeName = "DeepSeek Harness";
     private const int HeapMinGB = 1;
-    private const int HeapMaxGB = 512;
+    // The Electron main process and the Host child accept 1..16 GiB. The UI
+    // must not promise the Fang worker's separate 1..512 GiB range.
+    private const int HeapMaxGB = 16;
     private const int ArchiveMinGB = 16;
     private const int ArchiveMaxGB = 512;
 
@@ -150,6 +152,8 @@ internal static class JiaoshoujiaLauncher
     private static Panel statusPanel;
     private static Button browseButton;
     private static Button probeButton;
+    private static Button archiveButton;
+    private static Button restoreButton;
     private static Button saveButton;
     private static Button launchButton;
     private static Button removeButton;
@@ -163,6 +167,7 @@ internal static class JiaoshoujiaLauncher
     private static bool modeBusy;
     private static bool modeSyncBusy;
     private static string requestedInstance = "";
+    private static string configWarning = "";
 
     [STAThread]
     private static void Main(string[] args)
@@ -217,10 +222,10 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new FixedSizeLauncherForm();
-        form.Text = "性能模式—启动器 v1.3.8";
+        form.Text = "性能模式—启动器 v1.3.9";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
-        // The approved design base is 1200x800 in 96-DPI units. v1.3.8 pins
+        // The approved design base is 1200x800 in 96-DPI units. v1.3.9 pins
         // the actual window to 800x600 and scales the base layout down uniformly.
         dpiScale = 1F;
         using (Graphics probeGraphics = form.CreateGraphics()) dpiScale = probeGraphics.DpiX / 96F;
@@ -326,7 +331,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.3.8 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.3.9 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -528,7 +533,7 @@ internal static class JiaoshoujiaLauncher
         nameBox.Margin = new Padding(0);
         editorGrid.Controls.Add(nameBox, 0, 3);
 
-        heapLabel = MakeLabel("V8 堆上限", MutedColor, ContentAlignment.BottomLeft);
+        heapLabel = MakeLabel("主 Host 堆上限（1–16 GiB）", MutedColor, ContentAlignment.BottomLeft);
         heapLabel.Dock = DockStyle.Fill;
         heapLabel.Margin = new Padding(0);
         editorGrid.Controls.Add(heapLabel, 0, 5);
@@ -642,11 +647,23 @@ internal static class JiaoshoujiaLauncher
         probeButton.Click += delegate { ProbeHeap(); };
         editorGrid.Controls.Add(probeButton, 0, 14);
 
+        archiveButton = MakeButton("归档所选实例", ButtonKind.Secondary);
+        archiveButton.Dock = DockStyle.Fill;
+        archiveButton.Margin = new Padding(0);
+        archiveButton.Click += delegate { ArchiveSelected(); };
+        editorGrid.Controls.Add(archiveButton, 0, 15);
+
         removeButton = MakeButton("删除所选实例", ButtonKind.Danger);
         removeButton.Dock = DockStyle.Fill;
         removeButton.Margin = new Padding(0);
         removeButton.Click += delegate { RemoveSelected(); };
         editorGrid.Controls.Add(removeButton, 0, 16);
+
+        restoreButton = MakeButton("恢复归档…", ButtonKind.Secondary);
+        restoreButton.Dock = DockStyle.Fill;
+        restoreButton.Margin = new Padding(0);
+        restoreButton.Click += delegate { RestoreSelected(); };
+        editorGrid.Controls.Add(restoreButton, 0, 17);
 
         saveButton = MakeButton("新建 / 保存实例", ButtonKind.Secondary);
         saveButton.Dock = DockStyle.Fill;
@@ -695,6 +712,7 @@ internal static class JiaoshoujiaLauncher
         ReloadList();
         ApplyScale();
         SelectRequestedInstance();
+        if (configWarning.Length > 0) SetStatus(configWarning);
         modeTimer = new Timer();
         modeTimer.Interval = 4000;
         modeTimer.Tick += delegate { SyncModeStatus(); };
@@ -1863,8 +1881,10 @@ internal static class JiaoshoujiaLauncher
             int runningPid = FindRunningMainPid(item);
             if (runningPid > 0)
             {
+                if (!ProbeHeap()) return;
+                item.HeapGB = Decimal.ToInt32(heapBox.Value);
                 // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled 1.3.8
+                // (for example an older bundle). Restart it so the bundled 1.3.9
                 // plugin can publish the bridge and apply the selected mode.
                 modeBusy = true;
                 modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
@@ -1877,6 +1897,8 @@ internal static class JiaoshoujiaLauncher
             }
             // No client is running: start the selected instance with the target
             // mode, then wait for its bridge and apply it once the host is ready.
+            if (!ProbeHeap()) return;
+            item.HeapGB = Decimal.ToInt32(heapBox.Value);
             modeBusy = true;
             modeStatusLabel.Text = "未检测到运行中的客户端，正在启动并切换到「" + ModeLabel(mode) + "」…";
             SetStatus("正在启动实例 " + instanceName + "，应用模式：" + ModeLabel(mode) + "。");
@@ -2211,6 +2233,135 @@ internal static class JiaoshoujiaLauncher
         SetStatus("已删除实例配置 " + item.Name + "（数据目录保留）。");
     }
 
+    private static string QuoteArg(string value)
+    {
+        return "\"" + (value ?? "").Replace("\"", "\\\"") + "\"";
+    }
+
+    private static string ArchiveScriptPath()
+    {
+        string[] candidates = new string[]
+        {
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "archive", "archive-instance.ps1"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "archive", "archive-instance.ps1"),
+        };
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            string full = Path.GetFullPath(candidates[i]);
+            if (File.Exists(full)) return full;
+        }
+        return null;
+    }
+
+    private static void RunArchiveScript(string arguments, string label)
+    {
+        string script = ArchiveScriptPath();
+        if (script == null)
+        {
+            MessageBox.Show("找不到 archive-instance.ps1。请重新安装客户端，或确认安装目录下的 archive 文件夹存在。",
+                ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        SetStatus(label + "：正在执行归档引擎…");
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate
+        {
+            string output = "";
+            string error = "";
+            int exitCode = -1;
+            try
+            {
+                ProcessStartInfo start = new ProcessStartInfo("powershell.exe");
+                start.UseShellExecute = false;
+                start.CreateNoWindow = true;
+                start.RedirectStandardOutput = true;
+                start.RedirectStandardError = true;
+                start.Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + QuoteArg(script) + " " + arguments;
+                using (Process process = new Process())
+                {
+                    process.StartInfo = start;
+                    process.Start();
+                    var outputTask = process.StandardOutput.ReadToEndAsync();
+                    var errorTask = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(600000))
+                    {
+                        try { process.Kill(); } catch { }
+                        error = "归档引擎超过 10 分钟未结束，已终止。";
+                    }
+                    else
+                    {
+                        exitCode = process.ExitCode;
+                    }
+                    output = outputTask.GetAwaiter().GetResult();
+                    string stderr = errorTask.GetAwaiter().GetResult();
+                    if (error.Length == 0) error = stderr;
+                }
+            }
+            catch (Exception failure)
+            {
+                error = failure.Message;
+            }
+            if (mainForm == null || mainForm.IsDisposed) return;
+            try
+            {
+                mainForm.BeginInvoke(new Action(delegate
+                {
+                    if (exitCode == 0)
+                        SetStatus(label + "：完成。" + Trim(output, 400));
+                    else
+                        SetStatus(label + "：失败（exit " + exitCode + "）。" + Trim(error.Length > 0 ? error : output, 400));
+                }));
+            }
+            catch { }
+        });
+    }
+
+    private static void ArchiveSelected()
+    {
+        if (list.SelectedItems.Count == 0) return;
+        Instance item = (Instance)list.SelectedItems[0].Tag;
+        string dshHome = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
+        if (!Directory.Exists(dshHome))
+        {
+            MessageBox.Show("实例 " + item.Name + " 的 DSH_HOME 不存在：\n" + dshHome, ProductName,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        DialogResult choice = MessageBox.Show(
+            "归档实例 " + item.Name + " 的 DSH_HOME？\n\n" + dshHome +
+            "\n\n是：归档成功并校验后把源数据移入 archive\\recycle\n否：只归档，保留源数据\n取消：停止",
+            ProductName, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        if (choice == DialogResult.Cancel) return;
+        bool prune = choice == DialogResult.Yes;
+        string arguments = "-Mode Archive -InstanceName " + QuoteArg(item.Name) +
+            " -DshHome " + QuoteArg(dshHome) +
+            " -DataRoot " + QuoteArg(DataRoot) +
+            " -ArchiveGB " + item.ArchiveGB.ToString(CultureInfo.InvariantCulture) +
+            (prune ? " -Prune" : "");
+        RunArchiveScript(arguments, "归档 " + item.Name);
+    }
+
+    private static void RestoreSelected()
+    {
+        if (list.SelectedItems.Count == 0) return;
+        Instance item = (Instance)list.SelectedItems[0].Tag;
+        OpenFileDialog dialog = new OpenFileDialog();
+        dialog.Filter = "Weng 归档 (*.tar.zst;*.tar.gz)|*.tar.zst;*.tar.gz|所有文件 (*.*)|*.*";
+        dialog.Title = "选择要恢复到实例 " + item.Name + " 的归档";
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        string dshHome = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
+        if (Directory.Exists(dshHome) && Directory.GetFileSystemEntries(dshHome).Length > 0)
+        {
+            if (MessageBox.Show("目标实例目录非空，恢复会先把现有目录整体移入 archive\\recycle，再落位归档内容：\n" + dshHome + "\n\n继续？",
+                ProductName, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        }
+        string arguments = "-Mode Restore -InstanceName " + QuoteArg(item.Name) +
+            " -DshHome " + QuoteArg(dshHome) +
+            " -DataRoot " + QuoteArg(DataRoot) +
+            " -ArchivePath " + QuoteArg(dialog.FileName) +
+            " -TargetPath " + QuoteArg(dshHome) + " -Force";
+        RunArchiveScript(arguments, "恢复 " + item.Name);
+    }
+
     private static void LaunchSelected()
     {
         if (list.SelectedItems.Count == 0) return;
@@ -2240,12 +2391,18 @@ internal static class JiaoshoujiaLauncher
     {
         string exe = ResolveExecutable(item.ExecutablePath);
         if (exe == null) throw new InvalidOperationException("找不到 " + ExeName + ".exe。");
+        // Single heap contract: the UI, the Electron main process, the Host
+        // child and the launcher all use the measured 1..16 GiB value.
+        int runtimeLimit = measuredHeapMaxGB > 0 ? Math.Min(HeapMaxGB, measuredHeapMaxGB) : HeapMaxGB;
+        int effectiveHeap = Math.Max(HeapMinGB, Math.Min(item.HeapGB, runtimeLimit));
+        item.HeapGB = effectiveHeap;
         ProcessStartInfo start = new ProcessStartInfo(exe);
         start.UseShellExecute = false;
-        start.Arguments = "--js-flags=--max-old-space-size=" + (item.HeapGB * 1024).ToString(CultureInfo.InvariantCulture);
+        start.Arguments = "--js-flags=--max-old-space-size=" + (effectiveHeap * 1024).ToString(CultureInfo.InvariantCulture);
         start.EnvironmentVariables["JIAOSHOUJIA_INSTANCE_ID"] = item.Name;
-        start.EnvironmentVariables["JIAOSHOUJIA_HEAP_GB"] = item.HeapGB.ToString(CultureInfo.InvariantCulture);
-        start.EnvironmentVariables["JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB"] = (measuredHeapMaxGB > 0 ? measuredHeapMaxGB : item.HeapGB).ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_HEAP_GB"] = effectiveHeap.ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB"] = runtimeLimit.ToString(CultureInfo.InvariantCulture);
+        start.EnvironmentVariables["JIAOSHOUJIA_EFFECTIVE_HEAP_GB"] = effectiveHeap.ToString(CultureInfo.InvariantCulture);
         start.EnvironmentVariables["JIAOSHOUJIA_MODE"] = item.Mode;
         start.EnvironmentVariables["JIAOSHOUJIA_AVAILABLE_PHYSICAL_GB"] = availablePhysicalGB.ToString("0.##", CultureInfo.InvariantCulture);
         start.EnvironmentVariables["JIAOSHOUJIA_ARCHIVE_GB"] = item.ArchiveGB.ToString(CultureInfo.InvariantCulture);
@@ -2441,18 +2598,31 @@ internal static class JiaoshoujiaLauncher
 
     private static void LoadInstances()
     {
+        configWarning = "";
         try
         {
             if (File.Exists(ConfigFile))
             {
                 string[] lines = File.ReadAllLines(ConfigFile, Encoding.UTF8);
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < lines.Length; i++)
                 {
                     if (lines[i].Trim().Length == 0 || lines[i].StartsWith("#")) continue;
                     string[] parts = lines[i].Split('\t');
                     if (parts.Length < 4) continue;
+                    string name = (parts[0] ?? "").Trim();
+                    if (!Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"))
+                    {
+                        configWarning = "实例配置第 " + (i + 1) + " 行名称非法，已跳过：" + Trim(name, 40);
+                        continue;
+                    }
+                    if (!seen.Add(name))
+                    {
+                        configWarning = "实例配置存在重复名称，已跳过：" + name;
+                        continue;
+                    }
                     Instance item = new Instance();
-                    item.Name = parts[0];
+                    item.Name = name;
                     int heap;
                     int archive;
                     item.HeapGB = int.TryParse(parts[1], out heap) ? Math.Max(HeapMinGB, Math.Min(HeapMaxGB, heap)) : 8;
@@ -2463,7 +2633,10 @@ internal static class JiaoshoujiaLauncher
                 }
             }
         }
-        catch { }
+        catch (Exception error)
+        {
+            configWarning = "读取实例配置失败，已使用内存默认值：" + error.Message;
+        }
         if (Instances.Count == 0)
         {
             Instance primary = new Instance();
@@ -2476,6 +2649,7 @@ internal static class JiaoshoujiaLauncher
 
     private static void SaveInstances()
     {
+        string temp = ConfigFile + ".tmp";
         try
         {
             Directory.CreateDirectory(ConfigRoot);
@@ -2490,10 +2664,15 @@ internal static class JiaoshoujiaLauncher
                     .Append(item.ExecutablePath ?? "").Append('\t')
                     .Append(NormalizeMode(item.Mode)).AppendLine();
             }
-            File.WriteAllText(ConfigFile, text.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(temp, text.ToString(), new UTF8Encoding(false));
+            if (File.Exists(ConfigFile))
+                File.Replace(temp, ConfigFile, ConfigFile + ".bak", true);
+            else
+                File.Move(temp, ConfigFile);
         }
         catch (Exception error)
         {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             SetStatus("保存实例配置失败：" + error.Message);
         }
     }
