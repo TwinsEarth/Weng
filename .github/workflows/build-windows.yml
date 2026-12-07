@@ -64,6 +64,8 @@ jobs:
           Copy-Item 'ci/launcher/性能模式—启动器.ico' 'src/apps/desktop/launcher/性能模式—启动器.ico'
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
+          node ci/patch-client-mode-pill.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "client mode pill patch failed: $LASTEXITCODE" }
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
 

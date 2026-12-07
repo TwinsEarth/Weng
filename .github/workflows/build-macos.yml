@@ -58,6 +58,7 @@ jobs:
           mkdir -p src/apps/desktop/launcher
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
+          node ci/patch-client-mode-pill.mjs src
           chmod +x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           bash ci/launcher/macos/build.sh src/apps/desktop/launcher
           test -x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
