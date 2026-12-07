@@ -17,7 +17,8 @@ function replaceOnce(source, from, to, label) {
 if (!text.includes('function withNodeOnPath(')) {
   const anchor = 'function runOnce(spec, { spawnImpl = spawn, timeoutMs = 600000, cwd, env, shell = process.platform === \'win32\' } = {}) {'
   const helper = `function withNodeOnPath(env, nodeBin, platform) {
-  const dir = path.dirname(String(nodeBin || process.execPath))
+  const candidate = String(nodeBin || process.execPath)
+  const dir = isFile(candidate) ? path.dirname(candidate) : candidate
   const delimiter = platform === 'win32' ? ';' : ':'
   const current = String(env?.PATH ?? env?.Path ?? '')
   const value = current === '' ? dir : \`\${dir}\${delimiter}\${current}\`
