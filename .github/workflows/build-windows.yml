@@ -96,6 +96,7 @@ jobs:
           Copy-Item ci/launcher/JiaoshoujiaLauncher.cs src/apps/desktop/launcher/JiaoshoujiaLauncher.cs
           Copy-Item 'ci/launcher/性能模式—启动器.ico' 'src/apps/desktop/launcher/性能模式—启动器.ico'
           Copy-Item ci/archive src/apps/desktop/launcher/archive -Recurse
+          Copy-Item ci/launcher/repair src/apps/desktop/launcher/repair -Recurse
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
           node ci/normalize-fang-version.mjs src
@@ -244,6 +245,13 @@ jobs:
             $archive = Join-Path (Split-Path -LiteralPath $appExe) 'resources\archive\archive-instance.ps1'
           }
           if (-not (Test-Path -LiteralPath $archive)) { throw "archive engine missing" }
+          $repair = Join-Path (Split-Path -LiteralPath $appExe) 'repair\Repair-DshClient.ps1'
+          if (-not (Test-Path -LiteralPath $repair)) {
+            $repair = Join-Path (Split-Path -LiteralPath $appExe) 'resources\repair\Repair-DshClient.ps1'
+          }
+          if (-not (Test-Path -LiteralPath $repair)) { throw "repair engine missing" }
+          $knowledge = Join-Path (Split-Path -LiteralPath $repair) 'knowledge.json'
+          if (-not (Test-Path -LiteralPath $knowledge)) { throw "repair knowledge missing: $knowledge" }
           $exe[0] | Select-Object FullName, Length
           Get-Item -LiteralPath $appExe, $launcherExe | Select-Object Name, Length
 
@@ -332,8 +340,8 @@ jobs:
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --draft \
-              --title "脚手架+ $tag" \
-              --notes "Windows 标题栏的“还原点”入口移入“应用”菜单。此 Release 由工作流创建为草稿，需人工审阅后发布。安装包与启动器均为 $VERSION。"
+              --title "脚手架+ $tag — Windows" \
+              --notes "Windows 客户端新增“一键修复 DSH 客户端”：只读扫描、二次确认后执行可回滚修复，启动后监控崩溃；所有改动先进入 repair\\recycle 或生成 .bak-repair 备份。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
           fi
 
       - name: Upload release assets

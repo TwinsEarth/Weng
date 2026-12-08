@@ -1,4 +1,4 @@
-// 脚手架+ v1.3.9 Launcher
+// 脚手架+ v1.4.2 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.3.9.0")]
-[assembly: AssemblyFileVersion("1.3.9.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyFileVersion("1.4.2.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -77,6 +77,323 @@ internal static class JiaoshoujiaLauncher
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(MemoryStatusEx status);
+
+    private sealed class RepairForm : Form
+    {
+        private readonly Instance instance;
+        private readonly string executablePath;
+        private readonly TextBox reportBox;
+        private readonly Label summaryLabel;
+        private readonly Label statusLabel;
+        private readonly CheckBox onlineCheck;
+        private readonly Button scanButton;
+        private readonly Button repairButton;
+        private readonly Button monitorButton;
+        private readonly Button openButton;
+        private readonly Button closeButton;
+        private bool busy;
+        private bool canRepair;
+        private string reportPath = "";
+        private string reportDir = "";
+
+        public RepairForm(Instance item, string exe)
+        {
+            instance = item;
+            executablePath = exe;
+            Text = "DSH 客户端一键修复 — " + item.Name;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimizeBox = false;
+            MaximizeBox = true;
+            ShowInTaskbar = false;
+            Width = S(920);
+            Height = S(700);
+            MinimumSize = new Size(S(760), S(520));
+            Font = NF(9F, FontStyle.Regular);
+
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.ColumnCount = 1;
+            root.RowCount = 3;
+            root.Padding = new Padding(S(12));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(58)));
+
+            TableLayoutPanel header = new TableLayoutPanel();
+            header.Dock = DockStyle.Fill;
+            header.ColumnCount = 1;
+            header.RowCount = 2;
+            header.Margin = new Padding(0);
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            header.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
+            header.RowStyles.Add(new RowStyle(SizeType.Absolute, S(32)));
+
+            Label titleLabel = new Label();
+            titleLabel.Dock = DockStyle.Fill;
+            titleLabel.TextAlign = ContentAlignment.MiddleLeft;
+            titleLabel.Font = NF(12F, FontStyle.Bold);
+            titleLabel.Text = "实例 " + item.Name + "  ·  " + exe;
+
+            summaryLabel = new Label();
+            summaryLabel.Dock = DockStyle.Fill;
+            summaryLabel.TextAlign = ContentAlignment.MiddleLeft;
+            summaryLabel.AutoEllipsis = true;
+            summaryLabel.ForeColor = Color.FromArgb(90, 96, 105);
+            summaryLabel.Text = "尚未扫描。点击“开始扫描”生成只读诊断报告。";
+            header.Controls.Add(titleLabel, 0, 0);
+            header.Controls.Add(summaryLabel, 0, 1);
+
+            reportBox = new TextBox();
+            reportBox.Dock = DockStyle.Fill;
+            reportBox.Multiline = true;
+            reportBox.ReadOnly = true;
+            reportBox.ScrollBars = ScrollBars.Both;
+            reportBox.WordWrap = false;
+            reportBox.BackColor = Color.White;
+            reportBox.Font = new Font("Consolas", 9F * Math.Max(0.75F, uiScale));
+            reportBox.Margin = new Padding(0, S(6), 0, S(6));
+            reportBox.Text = "正在准备诊断工具…";
+
+            TableLayoutPanel bottom = new TableLayoutPanel();
+            bottom.Dock = DockStyle.Fill;
+            bottom.ColumnCount = 7;
+            bottom.RowCount = 1;
+            bottom.Margin = new Padding(0);
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(184)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(84)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(84)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(68)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            onlineCheck = new CheckBox();
+            onlineCheck.Text = "联网补充经验（3 秒超时）";
+            onlineCheck.Dock = DockStyle.Fill;
+            onlineCheck.TextAlign = ContentAlignment.MiddleLeft;
+            onlineCheck.Font = NF(9F, FontStyle.Regular);
+            onlineCheck.Margin = new Padding(0, S(4), S(4), S(4));
+
+            scanButton = MakeButton("开始扫描", ButtonKind.Secondary);
+            scanButton.Dock = DockStyle.Fill;
+            scanButton.Margin = new Padding(S(3), S(4), 0, S(4));
+            scanButton.Click += delegate { RunScan(); };
+
+            repairButton = MakeButton("执行修复", ButtonKind.Primary);
+            repairButton.Dock = DockStyle.Fill;
+            repairButton.Margin = new Padding(S(3), S(4), 0, S(4));
+            repairButton.Enabled = false;
+            repairButton.Click += delegate { RunRepair(); };
+
+            monitorButton = MakeButton("后台监控", ButtonKind.Secondary);
+            monitorButton.Dock = DockStyle.Fill;
+            monitorButton.Margin = new Padding(S(3), S(4), 0, S(4));
+            monitorButton.Click += delegate { RunMonitor(); };
+
+            openButton = MakeButton("打开报告", ButtonKind.Secondary);
+            openButton.Dock = DockStyle.Fill;
+            openButton.Margin = new Padding(S(3), S(4), 0, S(4));
+            openButton.Enabled = false;
+            openButton.Click += delegate { OpenReports(); };
+
+            closeButton = MakeButton("关闭", ButtonKind.Secondary);
+            closeButton.Dock = DockStyle.Fill;
+            closeButton.Margin = new Padding(S(3), S(4), 0, S(4));
+            closeButton.Click += delegate { Close(); };
+
+            statusLabel = new Label();
+            statusLabel.Dock = DockStyle.Fill;
+            statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            statusLabel.AutoEllipsis = true;
+            statusLabel.ForeColor = Color.FromArgb(90, 96, 105);
+            statusLabel.Margin = new Padding(S(6), S(4), 0, S(4));
+            statusLabel.Text = "就绪";
+
+            bottom.Controls.Add(onlineCheck, 0, 0);
+            bottom.Controls.Add(scanButton, 1, 0);
+            bottom.Controls.Add(repairButton, 2, 0);
+            bottom.Controls.Add(monitorButton, 3, 0);
+            bottom.Controls.Add(openButton, 4, 0);
+            bottom.Controls.Add(closeButton, 5, 0);
+            bottom.Controls.Add(statusLabel, 6, 0);
+
+            root.Controls.Add(header, 0, 0);
+            root.Controls.Add(reportBox, 0, 1);
+            root.Controls.Add(bottom, 0, 2);
+            Controls.Add(root);
+
+            Shown += delegate { RunScan(); };
+        }
+
+        private void SetBusy(bool value)
+        {
+            busy = value;
+            onlineCheck.Enabled = !value;
+            scanButton.Enabled = !value;
+            monitorButton.Enabled = !value;
+            openButton.Enabled = !value && Directory.Exists(reportDir);
+            closeButton.Enabled = !value;
+            repairButton.Enabled = !value && canRepair;
+            Cursor = value ? Cursors.WaitCursor : Cursors.Default;
+        }
+
+        private void RunScan()
+        {
+            if (busy) return;
+            bool online = onlineCheck.Checked;
+            busy = true;
+            canRepair = false;
+            SetBusy(true);
+            statusLabel.Text = "正在只读扫描（不结束进程、不改动文件）…";
+            summaryLabel.Text = "扫描中…";
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                RepairRunResult result = RunRepairTool("Scan", instance, executablePath, online, false);
+                Finish(result, false);
+            });
+        }
+
+        private void RunRepair()
+        {
+            if (busy || !canRepair) return;
+            string notice = "对实例 " + instance.Name + " 执行可回滚修复？\n\n" +
+                "只处理：平台不兼容的 cua-* 覆盖、无进程时的单例锁、陈旧桥接文件、GPU/Code Cache、陈旧监控锁。\n" +
+                "所有改动先移入 " + Path.Combine(DataRoot, "repair", "recycle") + "。\n" +
+                "不会结束客户端；客户端运行中会拒绝清理。\n\n" +
+                "修复后需要退出并重启客户端才生效。";
+            if (MessageBox.Show(notice, ProductName, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            bool online = onlineCheck.Checked;
+            busy = true;
+            SetBusy(true);
+            statusLabel.Text = "正在执行修复（可回滚）…";
+            summaryLabel.Text = "修复中…";
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                RepairRunResult result = RunRepairTool("Repair", instance, executablePath, online, true);
+                Finish(result, true);
+            });
+        }
+
+        private void RunMonitor()
+        {
+            int pid = FindRunningMainPid(instance);
+            if (pid <= 0)
+            {
+                MessageBox.Show("没有检测到正在运行的客户端。请先启动实例，再使用后台监控。",
+                    ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            bool ok = StartRepairMonitor(instance, pid);
+            statusLabel.Text = ok
+                ? "后台监控已启动：PID " + pid + "；退出/崩溃会写入 repair\\monitor\\crashes。"
+                : "后台监控启动失败；请查看 repair 目录权限。";
+        }
+
+        private void OpenReports()
+        {
+            string dir = Directory.Exists(reportDir) ? reportDir : Path.Combine(DataRoot, "repair");
+            try
+            {
+                if (Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch { }
+        }
+
+        private void Finish(RepairRunResult result, bool afterRepair)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                BeginInvoke(new Action(delegate { ApplyResult(result, afterRepair); }));
+            }
+            catch { }
+        }
+
+        private void ApplyResult(RepairRunResult result, bool afterRepair)
+        {
+            if (IsDisposed) return;
+            busy = false;
+            reportPath = result.ReportPath;
+            reportDir = string.IsNullOrEmpty(reportPath) ? "" : Path.GetDirectoryName(reportPath);
+            if (File.Exists(reportPath))
+                reportBox.Text = File.ReadAllText(reportPath, Encoding.UTF8);
+            else
+                reportBox.Text = "未生成报告。\n\nSTDOUT:\n" + result.Output + "\n\nSTDERR:\n" + result.Error;
+
+            Dictionary<string, string> summary = ParseSummary(result.Output);
+            string status = GetValue(summary, "STATUS");
+            string repairable = GetValue(summary, "REPAIRABLE");
+            string repaired = GetValue(summary, "REPAIRED");
+            bool running = GetValue(summary, "RUNNING") == "1";
+            int repairableCount = ParseInt(repairable);
+            canRepair = !running && repairableCount > 0 && result.ExitCode == 0;
+
+            string headline = result.Summary;
+            if (string.IsNullOrEmpty(headline))
+                headline = string.IsNullOrEmpty(status) ? "扫描未返回摘要。" : "STATUS=" + status;
+            summaryLabel.Text = headline;
+            summaryLabel.ForeColor = status == "fail"
+                ? Color.FromArgb(190, 32, 38)
+                : (status == "warn" ? Color.FromArgb(180, 100, 0) : Color.FromArgb(20, 120, 60));
+
+            if (!string.IsNullOrEmpty(result.Error) && result.ExitCode != 0)
+                statusLabel.Text = "执行失败：" + Trim(result.Error, 120);
+            else if (running)
+                statusLabel.Text = "客户端正在运行：只扫描，不自动清理锁/缓存。";
+            else
+                statusLabel.Text = "完成：可修复 " + (string.IsNullOrEmpty(repairable) ? "0" : repairable) +
+                    " 项" + (afterRepair ? "，已修复 " + (string.IsNullOrEmpty(repaired) ? "0" : repaired) + " 项" : "") + "。";
+
+            SetBusy(false);
+            openButton.Enabled = Directory.Exists(reportDir);
+            if (afterRepair && !IsDisposed)
+            {
+                if (running && ParseInt(repaired) == 0)
+                    MessageBox.Show("客户端仍在运行，未做任何改动。\n\n请退出客户端后重新打开本窗口执行修复。",
+                        ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    MessageBox.Show("修复完成。\n\n建议退出并重启客户端后重新扫描复测。\n报告：" + reportPath,
+                        ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        private static Dictionary<string, string> ParseSummary(string output)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(output)) return map;
+            string[] lines = output.Replace("\r\n", "\n").Split(new char[] { '\n' });
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                int index = line.IndexOf('=');
+                if (index > 0) map[line.Substring(0, index).Trim()] = line.Substring(index + 1).Trim();
+            }
+            return map;
+        }
+
+        private static string GetValue(Dictionary<string, string> map, string key)
+        {
+            string value;
+            return map.TryGetValue(key, out value) ? value : "";
+        }
+
+        private static int ParseInt(string value)
+        {
+            int parsed;
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
+        }
+
+        private static string Trim(string text, int max)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            text = text.Replace("\r", " ").Replace("\n", " ").Trim();
+            return text.Length <= max ? text : text.Substring(0, max) + "…";
+        }
+    }
 
     private sealed class Instance
     {
@@ -154,6 +471,7 @@ internal static class JiaoshoujiaLauncher
     private static Button probeButton;
     private static Button archiveButton;
     private static Button restoreButton;
+    private static Button repairButton;
     private static Button saveButton;
     private static Button launchButton;
     private static Button removeButton;
@@ -222,10 +540,10 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new FixedSizeLauncherForm();
-        form.Text = "性能模式—启动器 v1.3.9";
+        form.Text = "性能模式—启动器 v1.4.2";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
-        // The approved design base is 1200x800 in 96-DPI units. v1.3.9 pins
+        // The approved design base is 1200x800 in 96-DPI units. v1.4.2 pins
         // the actual window to 800x600 and scales the base layout down uniformly.
         dpiScale = 1F;
         using (Graphics probeGraphics = form.CreateGraphics()) dpiScale = probeGraphics.DpiX / 96F;
@@ -331,7 +649,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.3.9 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.4.2 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -502,9 +820,9 @@ internal static class JiaoshoujiaLauncher
         editorGrid.Dock = DockStyle.Fill;
         editorGrid.Margin = new Padding(0);
         editorGrid.ColumnCount = 1;
-        editorGrid.RowCount = 21;
+        editorGrid.RowCount = 22;
         editorGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (int i = 0; i < 21; i++) editorGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 10F));
+        for (int i = 0; i < 22; i++) editorGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 10F));
         editorGrid.RowStyles[19] = new RowStyle(SizeType.Percent, 100F);
         editorCard.Controls.Add(editorGrid);
 
@@ -671,11 +989,17 @@ internal static class JiaoshoujiaLauncher
         saveButton.Click += delegate { SaveFromForm(); };
         editorGrid.Controls.Add(saveButton, 0, 18);
 
+        repairButton = MakeButton("一键修复 DSH 客户端", ButtonKind.Secondary);
+        repairButton.Dock = DockStyle.Fill;
+        repairButton.Margin = new Padding(0);
+        repairButton.Click += delegate { RepairSelected(); };
+        editorGrid.Controls.Add(repairButton, 0, 20);
+
         launchButton = MakeButton("启动所选实例", ButtonKind.Primary);
         launchButton.Dock = DockStyle.Fill;
         launchButton.Margin = new Padding(0);
         launchButton.Click += delegate { LaunchSelected(); };
-        editorGrid.Controls.Add(launchButton, 0, 20);
+        editorGrid.Controls.Add(launchButton, 0, 21);
 
         statusPanel = new Panel();
         statusPanel.Dock = DockStyle.Fill;
@@ -939,7 +1263,7 @@ internal static class JiaoshoujiaLauncher
         if (previousImages != null) previousImages.Dispose();
 
         editorCard.Padding = new Padding(S(18));
-        int[] rowHeights = new int[] { 24, 12, 17, 40, 12, 17, 30, 24, 12, 48, 12, 17, 40, 14, 44, 10, 44, 10, 44, 0, 84 };
+        int[] rowHeights = new int[] { 24, 12, 17, 40, 12, 17, 30, 24, 12, 48, 12, 17, 40, 14, 44, 10, 44, 10, 44, 0, 44, 84 };
         for (int i = 0; i < rowHeights.Length; i++)
         {
             if (rowHeights[i] > 0) editorGrid.RowStyles[i].Height = S(rowHeights[i]);
@@ -984,6 +1308,7 @@ internal static class JiaoshoujiaLauncher
         probeButton.Font = NF(12F, FontStyle.Regular);
         removeButton.Font = NF(12F, FontStyle.Regular);
         saveButton.Font = NF(12F, FontStyle.Regular);
+        repairButton.Font = NF(12F, FontStyle.Regular);
         launchButton.Font = NF(19.5F, FontStyle.Bold);
 
         statusLabel.Font = NF(9F, FontStyle.Regular);
@@ -1884,7 +2209,7 @@ internal static class JiaoshoujiaLauncher
                 if (!ProbeHeap()) return;
                 item.HeapGB = Decimal.ToInt32(heapBox.Value);
                 // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled 1.3.9
+                // (for example an older bundle). Restart it so the bundled 1.4.2
                 // plugin can publish the bridge and apply the selected mode.
                 modeBusy = true;
                 modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
@@ -2008,6 +2333,12 @@ internal static class JiaoshoujiaLauncher
             if (item == null) throw new InvalidOperationException("实例配置已被删除。");
             Process started = StartInstance(item);
             if (started == null) throw new InvalidOperationException("无法启动主程序。");
+            int startedPid = started.Id;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                System.Threading.Thread.Sleep(8000);
+                StartRepairMonitor(item, startedPid);
+            });
             LauncherBridge bridge = WaitForBridge(instanceName, 45000);
             if (bridge == null) throw new InvalidOperationException("主程序重启后未在 45 秒内就绪。");
             int status;
@@ -2315,6 +2646,156 @@ internal static class JiaoshoujiaLauncher
         });
     }
 
+    private static string RepairScriptPath()
+    {
+        string[] candidates = new string[]
+        {
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "repair", "Repair-DshClient.ps1"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "repair", "Repair-DshClient.ps1"),
+        };
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            string full = Path.GetFullPath(candidates[i]);
+            if (File.Exists(full)) return full;
+        }
+        return null;
+    }
+
+    private static RepairRunResult RunRepairTool(string action, Instance item, string executablePath, bool online, bool confirm)
+    {
+        RepairRunResult result = new RepairRunResult();
+        string script = RepairScriptPath();
+        if (script == null)
+        {
+            result.Error = "找不到 repair\\Repair-DshClient.ps1。请重新安装客户端，或确认安装目录下的 repair 文件夹存在。";
+            return result;
+        }
+        string dshHome = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
+        string arguments = "-NoProfile -ExecutionPolicy Bypass -File " + QuoteArg(script) +
+            " -Action " + action +
+            " -InstanceName " + QuoteArg(item.Name) +
+            " -DshHome " + QuoteArg(dshHome) +
+            " -DataRoot " + QuoteArg(DataRoot) +
+            " -ExecutablePath " + QuoteArg(executablePath) +
+            " -ReportRoot " + QuoteArg(Path.Combine(DataRoot, "repair")) +
+            (online ? " -Online" : "") +
+            (confirm ? " -Confirm" : "");
+        try
+        {
+            ProcessStartInfo start = new ProcessStartInfo("powershell.exe");
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.StandardOutputEncoding = Encoding.UTF8;
+            start.StandardErrorEncoding = Encoding.UTF8;
+            start.Arguments = arguments;
+            using (Process process = new Process())
+            {
+                process.StartInfo = start;
+                process.Start();
+                var outputTask = process.StandardOutput.ReadToEndAsync();
+                var errorTask = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(300000))
+                {
+                    try { process.Kill(); } catch { }
+                    result.Error = "修复工具超过 5 分钟未结束，已终止。";
+                }
+                else
+                {
+                    result.ExitCode = process.ExitCode;
+                }
+                result.Output = outputTask.GetAwaiter().GetResult();
+                result.Error = result.Error.Length > 0 ? result.Error : errorTask.GetAwaiter().GetResult();
+            }
+        }
+        catch (Exception failure)
+        {
+            result.Error = failure.Message;
+        }
+        result.ReportPath = ReadOutputValue(result.Output, "REPORT=");
+        result.SummaryPath = ReadOutputValue(result.Output, "SUMMARY_PATH=");
+        result.Summary = ReadOutputValue(result.Output, "SUMMARY_TEXT=");
+        return result;
+    }
+
+    private static string ReadOutputValue(string output, string prefix)
+    {
+        if (string.IsNullOrEmpty(output)) return "";
+        string[] lines = output.Replace("\r\n", "\n").Split(new char[] { '\n' });
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.StartsWith(prefix, StringComparison.Ordinal)) return line.Substring(prefix.Length).Trim();
+        }
+        return "";
+    }
+
+    private static bool StartRepairMonitor(Instance item, int processId)
+    {
+        if (item == null || processId <= 0) return false;
+        string script = RepairScriptPath();
+        if (script == null) return false;
+        try
+        {
+            string dshHome = Path.Combine(DataRoot, "instances", item.Name, "dsh-home");
+            ProcessStartInfo start = new ProcessStartInfo("powershell.exe");
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            start.WindowStyle = ProcessWindowStyle.Hidden;
+            start.Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + QuoteArg(script) +
+                " -Action Monitor" +
+                " -InstanceName " + QuoteArg(item.Name) +
+                " -DshHome " + QuoteArg(dshHome) +
+                " -DataRoot " + QuoteArg(DataRoot) +
+                " -ExecutablePath " + QuoteArg(ResolveExecutable(item.ExecutablePath)) +
+                " -ReportRoot " + QuoteArg(Path.Combine(DataRoot, "repair")) +
+                " -ProcessId " + processId.ToString(CultureInfo.InvariantCulture) +
+                " -MonitorSeconds 43200 -IntervalSeconds 5";
+            using (Process monitor = Process.Start(start))
+            {
+                if (monitor != null) monitor.Dispose();
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void RepairSelected()
+    {
+        if (list.SelectedItems.Count == 0) return;
+        Instance item = (Instance)list.SelectedItems[0].Tag;
+        string executablePath = ResolveExecutable(item.ExecutablePath);
+        if (!File.Exists(executablePath))
+        {
+            MessageBox.Show("实例 " + item.Name + " 的客户端可执行文件不存在：\n" + executablePath +
+                "\n\n请先在编辑器里修正路径并保存。", ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (RepairScriptPath() == null)
+        {
+            MessageBox.Show("找不到 repair\\Repair-DshClient.ps1。请重新安装客户端，或确认安装目录下的 repair 文件夹存在。",
+                ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        RepairForm dialog = new RepairForm(item, executablePath);
+        dialog.ShowDialog(mainForm);
+        SetStatus("一键修复窗口已关闭；报告在 " + Path.Combine(DataRoot, "repair", "reports") + "。");
+    }
+
+    private sealed class RepairRunResult
+    {
+        public int ExitCode = -1;
+        public string Output = "";
+        public string Error = "";
+        public string ReportPath = "";
+        public string SummaryPath = "";
+        public string Summary = "";
+    }
+
     private static void ArchiveSelected()
     {
         if (list.SelectedItems.Count == 0) return;
@@ -2378,8 +2859,11 @@ internal static class JiaoshoujiaLauncher
         try
         {
             Process process = StartInstance(item);
-            SetStatus("已启动实例 " + item.Name + "（PID " + (process == null ? "?" : process.Id.ToString()) +
-                "）。默认以普通权限运行；三态冻结需手动以管理员身份启动。");
+            int pid = process == null ? 0 : process.Id;
+            bool monitored = pid > 0 && StartRepairMonitor(item, pid);
+            SetStatus("已启动实例 " + item.Name + "（PID " + (pid > 0 ? pid.ToString() : "?") +
+                "）。默认以普通权限运行；三态冻结需手动以管理员身份启动。" +
+                (monitored ? " 后台崩溃监控已启动。" : ""));
         }
         catch (Exception error)
         {

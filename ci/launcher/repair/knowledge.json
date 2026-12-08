@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "updated": "2026-12-08",
+  "source": "docs/ERROR-BOOK.md + DSH/Electron 现场经验（精选，非全量错误本）",
+  "entries": [
+    {
+      "id": "cua-platform-mismatch",
+      "title": "CUA 平台包与当前系统不匹配",
+      "severity": "critical",
+      "patterns": [
+        "ModuleNotFoundError: Cannot find package '@deepseek-ai/dsh-cua-",
+        "entry did not activate cua-",
+        "组件启用失败"
+      ],
+      "rootCause": "profile 的 cordis.patch.yml 把当前平台不存在的 cua-macos/cua-windows 强制设为 disabled: false，覆盖了 bundle 的按平台禁用默认值。",
+      "fix": "退出客户端，删除平台不兼容的 cua-* 覆盖项并重启；安装包本身不需要重发。",
+      "risk": "直接删除整个 profile 会丢失用户插件配置；只应删除对应条目，并先备份。",
+      "source": "ERROR-BOOK / CUA 平台错配（2026-12-08 macOS 实测）"
+    },
+    {
+      "id": "watch-eperm",
+      "title": "文件监听 EPERM",
+      "severity": "warn",
+      "patterns": [
+        "EPERM: operation not permitted, watch"
+      ],
+      "rootCause": "Node/Electron 对某个目录做递归 watch 时被 Windows 权限、杀毒软件或受保护路径拒绝。",
+      "fix": "确认 DSH_HOME 不在受保护目录；把项目/会话目录移出 OneDrive 等同步盘；必要时给当前用户对该目录的读写权限。",
+      "risk": "放宽整个磁盘权限会带来安全风险；只应针对 DSH_HOME 或具体项目目录处理。",
+      "source": "ERROR-BOOK / 文件监听"
+    },
+    {
+      "id": "oom",
+      "title": "V8 堆内存耗尽",
+      "severity": "critical",
+      "patterns": [
+        "JavaScript heap out of memory",
+        "FATAL ERROR: Reached heap limit",
+        "Allocation failed - JavaScript heap out of memory"
+      ],
+      "rootCause": "主 Host 或渲染进程的堆上限不足，或某个会话/插件一次性加载了过多数据。",
+      "fix": "在启动器把实例堆上限调高（不超过 16 GiB，且不超过物理内存的 70%）；复现时记录是哪个操作/插件触发。",
+      "risk": "盲目调到 16 GiB 会挤压系统和其他进程；若仍 OOM，应定位泄漏而不是继续加堆。",
+      "source": "ERROR-BOOK / 堆与 OOM"
+    },
+    {
+      "id": "gpu-crash",
+      "title": "GPU 进程崩溃或缓存失败",
+      "severity": "warn",
+      "patterns": [
+        "GPU process",
+        "gpu_process_host",
+        "Failed to create.*GPU",
+        "Unable to move the cache",
+        "ContextResult::kFatalFailure"
+      ],
+      "rootCause": "显卡驱动、ANGLE/Dawn 后端或 GPUCache 损坏导致 Electron GPU 进程启动失败。",
+      "fix": "退出客户端后清理 GPUCache/Code Cache/ShaderCache；仍复现时用 --disable-gpu 做一次对照，确认是否驱动问题。",
+      "risk": "清理缓存会丢失窗口/GPU 缓存，不影响会话和凭据；不要用删除整个 userData 代替。",
+      "source": "ERROR-BOOK / Electron GPU"
+    },
+    {
+      "id": "renderer-gone",
+      "title": "渲染进程崩溃",
+      "severity": "warn",
+      "patterns": [
+        "render-process-gone",
+        "Renderer process crashed",
+        "renderer.*crash",
+        "reason:.*crashed"
+      ],
+      "rootCause": "渲染进程被 OOM、GPU 崩溃、插件异常或原生模块拖垮。",
+      "fix": "先看同一时间点的 GPU/OOM 日志；退出后清理 GPU/Code Cache；若固定插件触发，禁用该插件做对照。",
+      "risk": "不要通过反复重启掩盖问题；连续崩溃需要保留日志和转储。",
+      "source": "ERROR-BOOK / Electron 渲染"
+    },
+    {
+      "id": "uncaught-main",
+      "title": "主进程未捕获异常",
+      "severity": "critical",
+      "patterns": [
+        "Uncaught Exception",
+        "uncaughtException",
+        "A JavaScript error occurred in the main process"
+      ],
+      "rootCause": "主进程代码抛出了未捕获异常，Electron 默认会弹错误框或直接退出。",
+      "fix": "记录完整堆栈和触发操作；检查最近安装/升级的插件与 profile 补丁；用安全模式或空 profile 做对照。",
+      "risk": "不要直接删除 profile 或 sessions 来“试试看”；先备份再隔离变量。",
+      "source": "ERROR-BOOK / 主进程异常"
+    },
+    {
+      "id": "module-missing",
+      "title": "插件/依赖模块缺失",
+      "severity": "critical",
+      "patterns": [
+        "ModuleNotFoundError",
+        "Cannot find package",
+        "ERR_MODULE_NOT_FOUND"
+      ],
+      "rootCause": "profile 引用了安装包未包含的包，或 node_modules 被清理/升级不完整。",
+      "fix": "确认报错包名是否属于当前平台；平台专用包不要跨平台启用；必要时重装同版本客户端或重装该插件。",
+      "risk": "手工把 macOS 包复制到 Windows（或反向）不会工作，还可能破坏安装完整性。",
+      "source": "ERROR-BOOK / 插件依赖"
+    },
+    {
+      "id": "port-in-use",
+      "title": "端口被占用",
+      "severity": "warn",
+      "patterns": [
+        "EADDRINUSE",
+        "address already in use"
+      ],
+      "rootCause": "上一个客户端/Host 进程未退出，或本机其他程序占用了 DSH 需要的端口。",
+      "fix": "确认没有残留的 DeepSeek Harness/Host 进程；用 netstat 找到占用 PID 后由用户决定是否结束。",
+      "risk": "盲杀未知进程可能影响其他软件；不要自动结束非 DSH 进程。",
+      "source": "ERROR-BOOK / 端口"
+    },
+    {
+      "id": "profile-yaml",
+      "title": "profile 补丁层解析失败",
+      "severity": "critical",
+      "patterns": [
+        "YAMLException",
+        "bad indentation",
+        "unexpected end of the stream",
+        "failed to parse.*cordis"
+      ],
+      "rootCause": "cordis.patch.yml 缩进、Tab、引号或结构错误，加载器拒绝整个补丁层。",
+      "fix": "用备份对照修复 YAML；只改报错行，不要重写整个 profile。",
+      "risk": "自动重写用户 YAML 可能丢失注释和配置；工具只报告，不自动修。",
+      "source": "ERROR-BOOK / YAML"
+    },
+    {
+      "id": "cache-corrupt",
+      "title": "Electron 缓存迁移/创建失败",
+      "severity": "warn",
+      "patterns": [
+        "Unable to move the cache",
+        "Unable to create cache",
+        "Failed to create.*Cache"
+      ],
+      "rootCause": "缓存目录被占用、权限不足或上次异常退出留下损坏文件。",
+      "fix": "退出客户端后把 Cache/GPUCache/Code Cache 移入 repair\\recycle，再重启重建。",
+      "risk": "只影响缓存，不影响会话；若仍有权限错误，检查 userData 目录 ACL。",
+      "source": "ERROR-BOOK / Electron 缓存"
+    },
+    {
+      "id": "singleton-stale",
+      "title": "Electron 单例锁残留",
+      "severity": "warn",
+      "patterns": [
+        "Failed to create a ProcessSingleton",
+        "ProcessSingleton.*failed",
+        "SingletonLock"
+      ],
+      "rootCause": "上次客户端异常退出，SingletonLock/Socket/Cookie 未清理，新进程误判已有实例。",
+      "fix": "确认没有 DeepSeek Harness 进程后，把 Singleton* 移入 repair\\recycle，再启动。",
+      "risk": "客户端正在运行时移动锁文件会破坏实例协调；工具只在未运行时处理。",
+      "source": "ERROR-BOOK / Electron 单例"
+    },
+    {
+      "id": "disk-full",
+      "title": "磁盘空间不足",
+      "severity": "critical",
+      "patterns": [
+        "ENOSPC",
+        "no space left on device"
+      ],
+      "rootCause": "日志、归档、缓存或会话数据把数据盘写满。",
+      "fix": "清理旧归档/日志或迁移数据盘；保留 sessions、凭据和当前 profile。",
+      "risk": "删除 sessions 或 profile 会造成不可逆的数据丢失；优先清理 archive/recycle。",
+      "source": "ERROR-BOOK / 磁盘"
+    },
+    {
+      "id": "permission-denied",
+      "title": "文件权限拒绝",
+      "severity": "warn",
+      "patterns": [
+        "EACCES: permission denied",
+        "EPERM: operation not permitted"
+      ],
+      "rootCause": "当前用户对 DSH_HOME、安装目录或缓存目录没有写权限，或被安全软件拦截。",
+      "fix": "确认 DSH_HOME 位于当前用户可写目录；不要用管理员权限长期运行客户端；按需给具体目录授权。",
+      "risk": "对整个磁盘放宽 ACL 会降低系统安全性；只应处理具体目录。",
+      "source": "ERROR-BOOK / 权限"
+    },
+    {
+      "id": "crashpad-noise",
+      "title": "Crashpad 管道噪声",
+      "severity": "info",
+      "patterns": [
+        "TransactNamedPipe: 有更多数据可用",
+        "registration_protocol_win.cc:136"
+      ],
+      "rootCause": "Chromium Crashpad 在 Windows 命名管道上报告“有更多数据可用”，通常是噪声，不等于客户端崩溃。",
+      "fix": "若客户端能正常运行可忽略；若同时有崩溃报告，再按崩溃条目处理。",
+      "risk": "把该日志当成根因会误导修复方向。",
+      "source": "现场经验 / D:\\DSH\\debug.log"
+    },
+    {
+      "id": "network-timeout",
+      "title": "网络连接超时/拒绝",
+      "severity": "info",
+      "patterns": [
+        "ETIMEDOUT",
+        "ECONNREFUSED",
+        "ECONNRESET"
+      ],
+      "rootCause": "模型服务、代理、插件市场或本机 Host 端口不可达。",
+      "fix": "检查代理/VPN、DNS 和本机 Host 是否启动；不要因此重装客户端。",
+      "risk": "网络类错误通常不是客户端文件损坏，误修会扩大范围。",
+      "source": "ERROR-BOOK / 网络"
+    }
+  ]
+}

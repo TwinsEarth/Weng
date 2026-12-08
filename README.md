@@ -2,13 +2,13 @@
 
 替代 Windows / macOS 的生产宿主：OS 本体 + DSH 运行框架 + 隔离层，三位一体。
 
-## v1.3.9 构建说明
+## v1.4.2 构建说明
 
 本仓库只保存构建配方，不复制上游源码。版本、堆范围、归档范围与上游提交统一由 `ci/release.json` 提供；工作流和补丁从这里取值，不再各自写死。
 
 - 上游：`deepseek-ai/deepseek-harness`，固定提交 `841f76d3c51966375ebed9b25512ebce4ac02079`（Electron 桌面端），内核 `0.2.3-alpha.3`。
 - 补丁：`ci/patches/0001-jiaoshoujia-plus-branding.patch`（品牌与实例隔离）
-  - 产品名 `脚手架+`，主程序 `DeepSeek Harness.exe`，启动器 `性能模式—启动器.exe`，安装包 `脚手架Plus-1.3.9-win-x64-unsigned.exe`
+  - 产品名 `脚手架+`，主程序 `DeepSeek Harness.exe`，启动器 `性能模式—启动器.exe`，安装包 `脚手架Plus-1.4.2-win-x64-unsigned.exe`
   - 应用清单 `requestedExecutionLevel=asInvoker`，默认普通权限启动并保留 Chromium 沙箱；安装器按用户安装
   - 实例隔离：`JIAOSHOUJIA_INSTANCE_ID` → `%APPDATA%\@Weng-ai\dsh-desktop\instances\<id>`；默认 `DSH_HOME` 为 `%APPDATA%\@Weng-ai\dsh-desktop\dsh-home`。启动器配置单独存放在 `%APPDATA%\脚手架+\launcher\instances.tsv`
   - Host 堆契约：启动器 UI 与 `main.ts` / `host-process.ts` 统一为 **1–16 GiB**，启动前用随包 Node 探测真实 `heap_size_limit`；`JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB` 被主进程和 Host 子进程消费，超出实测上限的请求不会静默生效
@@ -17,7 +17,8 @@
 - 补丁：`ci/patches/0003-bundled-fang-plugin.patch`（首启把随包 Fang 插件装入 desktop profile，并注册 bundle）
   - `installBundledFangPlugin()` 同时写 `dsh.profile.bundles` 与 `package.json.dependencies`，版本来自随包 tgz；只有随包版本更高或目标为空才覆盖，不会降级更高版本
   - 其余默认第三方插件使用固定版本、首窗后异步安装；离线时失败不阻塞首窗，24 小时后重试；不再使用 `@latest`
-- 启动器：`ci/launcher/JiaoshoujiaLauncher.cs`，CI 用系统 `csc.exe` 编译；负责实例列表、Host 堆/归档预算、三态模式切换、启动、归档/恢复。归档预算 16–512 GiB。切换模式时若有 bridge 走 `/fang/api/dsh-mode`，无 bridge 且客户端在运行则重启主程序；UI 明确提示三态冻结需要管理员权限。
+- 启动器：`ci/launcher/JiaoshoujiaLauncher.cs`，CI 用系统 `csc.exe` 编译；负责实例列表、Host 堆/归档预算、三态模式切换、启动、归档/恢复、一键修复 DSH 客户端。归档预算 16–512 GiB。切换模式时若有 bridge 走 `/fang/api/dsh-mode`，无 bridge 且客户端在运行则重启主程序；UI 明确提示三态冻结需要管理员权限。
+- 一键修复：`ci/launcher/repair/Repair-DshClient.ps1` 随 Windows 安装包进入 `repair/`，支持只读扫描 `Scan`、二次确认后 `Repair`、启动后 `Monitor`。所有改动先进入 `repair\recycle\<timestamp>` 或生成 `.bak-repair-<timestamp>`；客户端运行中拒绝清理单例锁、桥接文件、GPU/Code Cache，不自动删除 sessions、凭据、profiles、插件，也不自动结束进程。`knowledge.json` 内置 15 条崩溃经验，联网补充失败时回退本地经验。
 - 归档：`ci/archive/archive-instance.ps1` 随 Windows 安装包进入 `archive/`。归档 `DSH_HOME` 为 `.tar.zst`（无 zstd 时降级 `.tar.gz`），生成 `.manifest.json` 与 `.files.txt`；manifest 含逐文件 SHA-256。恢复先校验归档哈希、预检归档条目（绝对路径 / `..` / 链接），解包到 staging 后逐文件校验，最后整体落位。选择“归档并清理”时源目录移入 `archive\recycle`，不直接删除。归档引擎目前只随 Windows 安装包提供。
 - 随包插件：`ci/fang-plugin.tgz` 与 `ci/fang-web-entry.tgz` 在构建期解压到 `apps/desktop/`，由 electron-builder 复制到 `resources/`；构建先运行 `ci/normalize-fang-version.mjs` 把 `package.json` 与 `src/kernel/types.mjs` 的 `FANG_VERSION` 统一到 `release.json` 的 Fang 版本，再运行 `ci/patch-fang-heap-contract.mjs` 注入启动器的堆契约。
 - 打包环境：`ci/env.windows`（更新源为占位，未签名构建不携带更新 feed）。
