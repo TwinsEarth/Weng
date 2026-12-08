@@ -87,6 +87,24 @@ const clientUpdateRow = join(recipeRoot, 'ci', 'client-update', 'ClientUpdateRow
 const projectManagerFile = join(root, 'apps', 'desktop', 'src', 'project-manager.ts');
 expectMatch(projectManagerFile, /manifest\.dependencies\[BUNDLED_FANG_PLUGIN\]/, 'bundled Fang dependency');
 expectMatch(projectManagerFile, /bundle-provenance\.json/, 'bundled Fang provenance');
+expectMatch(projectManagerFile, /\.weng-bundled-fang\.json/, 'one-time bundled Fang marker');
+expectAbsent(projectManagerFile, /chmodSync\(join\(target, 'native'/, 'bundled Fang helper chmod');
+
+const clientModeIndex = join(root, 'apps', 'desktop', 'src', 'client-mode', 'index.ts');
+expectMatch(clientModeIndex, /join\(process\.resourcesPath, 'client-mode', 'native'\)/, 'client-owned mode helper path');
+const builderConfig = join(root, 'apps', 'desktop', 'scripts', 'electron-builder-config.mjs');
+expectMatch(builderConfig, /to: 'client-mode\/native'/, 'client-owned mode helper resource');
+for (const helper of ['darwin/weng-mode-helper', 'win32/weng-mode-helper.exe']) {
+  const recipeHelper = join(scriptDir, 'client-mode', 'native', ...helper.split('/'));
+  const stagedHelper = join(root, 'apps', 'desktop', 'src', 'client-mode', 'native', ...helper.split('/'));
+  if (!existsSync(recipeHelper)) fail(`missing client-owned mode helper: ${recipeHelper}`);
+  if (!existsSync(stagedHelper)) fail(`staged client-owned mode helper missing: ${stagedHelper}`);
+  if (existsSync(join(pluginDir, 'native', ...helper.split('/')))) {
+    fail(`bundled Fang plugin must not carry the Weng mode helper: ${helper}`);
+  }
+}
+expectAbsent(join(scriptDir, 'patch-client-mode-pill.mjs'), /clientPath|write\(clientPath/, 'Fang client mutation');
+expectAbsent(join(scriptDir, 'patch-default-plugins.mjs'), /chmodSync|FANG_VERSION/, 'Fang package mutation');
 
 const plist = join(recipeRoot, 'ci', 'launcher', 'macos', 'Info.plist');
 expectMatch(plist, new RegExp(`<string>${expectedDesktop.replaceAll('.', '\\.')}</string>`), 'macOS Info.plist version');

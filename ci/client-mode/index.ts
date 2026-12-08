@@ -35,9 +35,13 @@ export interface ClientModeRuntime {
 }
 
 function helperPath(): string {
+  // The mode helper is owned by the Weng client, not by the bundled Fang
+  // plugin. Shipping it under client-mode keeps the plugin package pristine
+  // and lets the client keep three-state control when Fang is updated or
+  // replaced from the plugin market.
   const root = app.isPackaged
-    ? join(process.resourcesPath, 'fang-plugin', 'native')
-    : join(app.getAppPath(), 'fang-plugin', 'native')
+    ? join(process.resourcesPath, 'client-mode', 'native')
+    : join(app.getAppPath(), 'src', 'client-mode', 'native')
   return join(root, process.platform, process.platform === 'win32' ? 'weng-mode-helper.exe' : 'weng-mode-helper')
 }
 

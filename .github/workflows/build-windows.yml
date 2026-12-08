@@ -234,6 +234,11 @@ jobs:
           if (-not (Select-String -LiteralPath $types -Pattern "FANG_VERSION = '$($release.fangKernelVersion)'" -Quiet)) {
             throw 'Fang kernel FANG_VERSION mismatch'
           }
+          $modeHelper = Join-Path (Split-Path -LiteralPath $appExe) 'resources\client-mode\native\win32\weng-mode-helper.exe'
+          if (-not (Test-Path -LiteralPath $modeHelper)) { throw "client-owned mode helper missing: $modeHelper" }
+          if ((Get-Item -LiteralPath $modeHelper).Length -lt 10000) { throw "client-owned mode helper too small: $modeHelper" }
+          $pluginModeHelper = Join-Path (Split-Path -LiteralPath $appExe) 'resources\fang-plugin\native\win32\weng-mode-helper.exe'
+          if (Test-Path -LiteralPath $pluginModeHelper) { throw "bundled Fang plugin must remain unmodified: $pluginModeHelper" }
           $archive = Join-Path (Split-Path -LiteralPath $appExe) 'archive\archive-instance.ps1'
           if (-not (Test-Path -LiteralPath $archive)) {
             $archive = Join-Path (Split-Path -LiteralPath $appExe) 'resources\archive\archive-instance.ps1'
@@ -335,7 +340,7 @@ jobs:
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --draft \
               --title "脚手架+ $tag — Windows" \
-              --notes "Windows 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5），直接使用 npm 原包，不再改写插件版本或源码；同时保留“一键修复 DSH 客户端”。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
+              --notes "Windows 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5，npm 原包，不改造版本或源码）；三态模式 helper 由客户端独立携带，插件可单独升级或卸载。设置页历史版本默认显示最新 3 个。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
           fi
 
       - name: Upload release assets

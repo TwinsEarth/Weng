@@ -154,6 +154,10 @@ jobs:
           test -f "$app/Contents/Resources/fang-plugin/package.json"
           grep -q "\"version\": \"$fang_version\"" "$app/Contents/Resources/fang-plugin/package.json"
           grep -q "FANG_VERSION = '$fang_kernel'" "$app/Contents/Resources/fang-plugin/src/kernel/types.mjs"
+          mode_helper="$app/Contents/Resources/client-mode/native/darwin/weng-mode-helper"
+          test -x "$mode_helper"
+          file "$mode_helper" | grep -q 'arm64'
+          test ! -e "$app/Contents/Resources/fang-plugin/native/darwin/weng-mode-helper"
           test -f "$app/Contents/Resources/fang-web-entry/package.json"
           test -d "$app/Contents/Resources/launcher/性能模式—启动器.app"
           test -x "$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器"
@@ -240,7 +244,7 @@ jobs:
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --draft \
               --title "脚手架+ $tag" \
-              --notes "macOS 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5），不改造插件版本或源码；安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
+              --notes "macOS 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5，npm 原包，不改造版本或源码）；三态模式 helper 由客户端独立携带，插件可单独升级或卸载。设置页历史版本默认显示最新 3 个。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
           fi
 
       - name: Upload release assets

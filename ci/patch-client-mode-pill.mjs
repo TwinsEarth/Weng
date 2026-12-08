@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Move the DSH mode control out of the Fang panel and into the desktop preload.
+// Move the DSH mode control into the desktop preload.
 //
-// This runs after `ci/fang-plugin.tgz` is extracted into src/apps/desktop. It
-// keeps the prebuilt plugin bundle intact except for removing the injected
-// panel button / bottom pill and lifting the remaining diagnostics dock above
-// the client-owned pill. The client implementation is copied from
+// This runs after `ci/fang-plugin.tgz` is extracted into src/apps/desktop.
+// The prebuilt Fang plugin is immutable here: this patch never writes
+// client.js or package.json. The client implementation is copied from
 // ci/preload-mode-pill.ts and wired into the upstream preload entry.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -14,7 +13,6 @@ const root = process.argv[2] ?? 'src'
 const release = loadRelease(process.cwd())
 const appDir = path.join(root, 'apps', 'desktop')
 const pluginDir = path.join(appDir, 'fang-plugin')
-const clientPath = path.join(pluginDir, 'client.js')
 const packagePath = path.join(pluginDir, 'package.json')
 const preloadPath = path.join(appDir, 'src', 'preload-app.ts')
 const ipcPath = path.join(appDir, 'src', 'ipc.ts')
@@ -36,56 +34,6 @@ function replaceOnce(text, from, to, label) {
   if (!text.includes(from)) throw new Error(`client mode pill: missing ${label}`)
   return text.replace(from, to)
 }
-
-let client = read(clientPath)
-
-// Remove the panel-header mode button entirely. The supported-mode guard is
-// the only occurrence of this block; keep the following safe-mode button.
-if (client.includes("dataBtnId: 'M-10'")) {
-  const withoutHeader = client.replace(
-    /\n\s*dshMode\?\.supported === true[\s\S]*?\n\s*: null,\n(\s*S\.safeMode\?\.data\?\.safeMode)/,
-    '\n$1',
-  )
-  if (withoutHeader === client) throw new Error('client mode pill: could not remove panel header button')
-  client = withoutHeader
-}
-if (client.includes("dataBtnId: 'M-10'")) throw new Error('client mode pill: panel header button still present')
-
-// Remove the plugin-owned bottom pill mount and its cleanup.
-if (client.includes('const unmountModePill = mountModeLauncherPill(app, dock, doc)')) {
-  client = replaceOnce(
-    client,
-    "      const unmountModePill = mountModeLauncherPill(app, dock, doc)\n",
-    '',
-    'bottom pill mount',
-  )
-}
-if (client.includes('        unmountModePill()\n')) {
-  client = replaceOnce(client, '        unmountModePill()\n', '', 'bottom pill cleanup')
-}
-
-// Keep the remaining diagnostics dock above the client-owned pill.
-const dockBefore = `      dock.id = 'fang-bottom-dock'
-      dock.setAttribute('data-zone', 'bottom-dock')
-      Object.assign(dock.style, {
-        position: 'fixed', right: '16px', bottom: '16px', zIndex: '9999',`
-const dockAfter = `      dock.id = 'fang-bottom-dock'
-      dock.setAttribute('data-zone', 'bottom-dock')
-      Object.assign(dock.style, {
-        position: 'fixed', right: '16px', bottom: '64px', zIndex: '9999',`
-if (client.includes(dockBefore)) client = replaceOnce(client, dockBefore, dockAfter, 'diagnostics dock position')
-
-const overlayBefore = `      overlay.id = 'fang-diag-panel'
-      overlay.hidden = true
-      Object.assign(overlay.style, {
-        position: 'absolute', right: '16px', bottom: '62px', zIndex: '9999',`
-const overlayAfter = `      overlay.id = 'fang-diag-panel'
-      overlay.hidden = true
-      Object.assign(overlay.style, {
-        position: 'absolute', right: '16px', bottom: '112px', zIndex: '9999',`
-if (client.includes(overlayBefore)) client = replaceOnce(client, overlayBefore, overlayAfter, 'diagnostics panel position')
-
-write(clientPath, client)
 
 // The release label lives in ci/release.json. The extracted tgz is normalized
 // before this patch, so a mismatch is a build input error, not something to
@@ -116,10 +64,35 @@ if (!preload.includes('installClientModePill()')) {
 write(preloadPath, preload)
 
 // The mode backend and its native helper are client-owned. Copy the controller
-// next to main.ts, then wire IPC and main-process startup. Replacing the Fang
-// plugin in a DSH profile can no longer remove the mode backend.
+// and helper next to main.ts, then wire IPC and main-process startup. Replacing
+// the Fang plugin in a DSH profile can no longer remove the mode backend, and
+// the plugin package itself is never used as the helper's home.
 fs.cpSync(clientModeSource, clientModeTarget, { recursive: true })
+for (const helper of [
+  path.join(clientModeTarget, 'native', 'win32', 'weng-mode-helper.exe'),
+  path.join(clientModeTarget, 'native', 'darwin', 'weng-mode-helper'),
+]) {
+  if (!fs.existsSync(helper)) throw new Error(`client mode helper missing: ${helper}`)
+}
+if (process.platform === 'darwin') {
+  fs.chmodSync(path.join(clientModeTarget, 'native', 'darwin', 'weng-mode-helper'), 0o755)
+}
 fs.copyFileSync(asarSource, asarTarget)
+
+// Electron Builder must copy the client-owned helper into Resources. Keeping
+// this separate from the Fang resource tree is the release-level guarantee
+// that the bundled plugin can be upgraded or removed independently.
+const builderConfigPath = path.join(appDir, 'scripts', 'electron-builder-config.mjs')
+let builderConfig = read(builderConfigPath)
+if (!builderConfig.includes("to: 'client-mode/native'")) {
+  builderConfig = replaceOnce(
+    builderConfig,
+    '    extraResources: [\n',
+    "    extraResources: [\n      { from: fileURLToPath(new URL('../src/client-mode/native', import.meta.url)), to: 'client-mode/native' },\n",
+    'client-mode native resource',
+  )
+  write(builderConfigPath, builderConfig)
+}
 
 let ipc = read(ipcPath)
 if (!ipc.includes('dsh-desktop:dsh-mode-status')) {
@@ -195,4 +168,4 @@ if (!mainSource.includes('DESKTOP_IPC.dshModeStatus')) {
 }
 write(mainPath, mainSource)
 
-console.log('client mode pill applied:', clientPath, packagePath, preloadPath, pillTarget, clientModeTarget, mainPath)
+console.log('client mode pill applied:', packagePath, preloadPath, pillTarget, clientModeTarget, mainPath)

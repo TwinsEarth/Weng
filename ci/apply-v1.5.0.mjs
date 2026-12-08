@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Release overlay for 脚手架+ v1.4.3.
+// Release overlay for 脚手架+ v1.5.0.
 //
 // The upstream desktop config keeps its own kernel version; the Weng naming
 // patch pins the release label to v1.2.3 and only ships the Fang bundle on
-// Windows. This overlay moves the label to v1.4.3 and ships the same bundle
+// Windows. This overlay moves the label to v1.5.0 and ships the same bundle
 // (plus the native macOS launcher) in both installers. It runs after
 // 0002-v1.2.3-naming.patch and fails loudly if the expected lines move.
 import fs from 'node:fs'
@@ -16,7 +16,7 @@ const file = path.join(root, 'apps', 'desktop', 'scripts', 'electron-builder-con
 let text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
 
 function replaceOnce(from, to, label) {
-  if (!text.includes(from)) throw new Error(`v1.4.3 overlay: missing ${label}`)
+  if (!text.includes(from)) throw new Error(`v1.5.0 overlay: missing ${label}`)
   text = text.replace(from, to)
 }
 
@@ -58,12 +58,12 @@ const axWorkerFile = path.join(root, 'packages', 'experimental', 'cua-macos', 'n
 let axWorker = fs.readFileSync(axWorkerFile, 'utf8').replace(/\r\n/g, '\n')
 const captureEnclosing = 'window = try WindowGeometry.resolve(owner: identity, windowID: enclosing.id) { try ax().bounds(enclosing.element) }'
 const captureBounds = 'let enclosingBounds = try ax().bounds(enclosing.element)\n                window = try WindowGeometry.resolve(owner: identity, windowID: enclosing.id) { enclosingBounds }'
-if (!axWorker.includes(captureEnclosing)) throw new Error('v1.4.3 overlay: missing AXWorker enclosing capture')
+if (!axWorker.includes(captureEnclosing)) throw new Error('v1.5.0 overlay: missing AXWorker enclosing capture')
 axWorker = axWorker.replace(captureEnclosing, captureBounds)
 fs.writeFileSync(axWorkerFile, axWorker)
 
 function replaceText(source, from, to, label) {
-  if (!source.includes(from)) throw new Error(`v1.4.3 overlay: missing ${label}`)
+  if (!source.includes(from)) throw new Error(`v1.5.0 overlay: missing ${label}`)
   return source.replace(from, to)
 }
 

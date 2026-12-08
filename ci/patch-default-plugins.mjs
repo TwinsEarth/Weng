@@ -17,6 +17,11 @@ function replaceOnce(from, to, label) {
   if (!text.includes(from)) throw new Error(`default plugins patch: missing ${label}`)
   text = text.replace(from, to)
 }
+replaceOnce(
+  "  if (resourcesPath === undefined || resourcesPath === '') return\n  if (!installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_RESOURCE, BUNDLED_FANG_PLUGIN)) return",
+  "  if (resourcesPath === undefined || resourcesPath === '') return\n  const bundledFangMarker = join(projectDir, '.weng-bundled-fang.json')\n  if (existsSync(bundledFangMarker)) return\n  if (!installResourceBundle(resourcesPath, projectDir, BUNDLED_FANG_RESOURCE, BUNDLED_FANG_PLUGIN)) return",
+  'bundled Fang one-time marker',
+)
 
 replaceOnce("import { join } from 'node:path'", "import { spawn } from 'node:child_process'\nimport { dirname, join } from 'node:path'", 'path import')
 
@@ -24,11 +29,6 @@ replaceOnce(
   '  rmSync,\n',
   '  renameSync,\n  rmSync,\n',
   'fs rename import',
-)
-replaceOnce(
-  '  renameSync,\n  rmSync,\n',
-  '  chmodSync,\n  renameSync,\n  rmSync,\n',
-  'fs chmod import',
 )
 
 replaceOnce(
@@ -59,7 +59,7 @@ replaceOnce(
 // the copy first so a failed cpSync cannot leave a half-installed helper.
 replaceOnce(
   "  if (sourceVersion !== '' && sourceVersion !== targetVersion) {\n    rmSync(target, { recursive: true, force: true })\n    mkdirSync(join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1)), { recursive: true })\n    cpSync(source, target, { recursive: true })\n  }",
-  "  if (sourceVersion !== '' && (targetVersion === '' || comparePackageVersions(sourceVersion, targetVersion) > 0)) {\n    const parent = join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1))\n    mkdirSync(parent, { recursive: true })\n    const staging = join(parent, `.weng-install-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    const backup = join(parent, `.weng-backup-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    rmSync(staging, { recursive: true, force: true })\n    rmSync(backup, { recursive: true, force: true })\n    cpSync(source, staging, { recursive: true, preserveTimestamps: true })\n    try { renameSync(target, backup) } catch { /* target may not exist */ }\n    try {\n      renameSync(staging, target)\n    } catch (error) {\n      try { renameSync(backup, target) } catch { /* keep the original error */ }\n      throw error\n    }\n    try { rmSync(backup, { recursive: true, force: true }) } catch { /* a locked old copy must not fail the install */ }\n    if (process.platform === 'darwin') {\n      try { chmodSync(join(target, 'native', 'darwin', 'weng-mode-helper'), 0o755) } catch {}\n    }\n  }",
+  "  if (sourceVersion !== '' && (targetVersion === '' || comparePackageVersions(sourceVersion, targetVersion) > 0)) {\n    const parent = join(projectDir, 'node_modules', ...packageName.split('/').slice(0, -1))\n    mkdirSync(parent, { recursive: true })\n    const staging = join(parent, `.weng-install-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    const backup = join(parent, `.weng-backup-${process.pid}-${Date.now()}-${packageName.split('/').at(-1) ?? 'bundle'}`)\n    rmSync(staging, { recursive: true, force: true })\n    rmSync(backup, { recursive: true, force: true })\n    cpSync(source, staging, { recursive: true, preserveTimestamps: true })\n    try { renameSync(target, backup) } catch { /* target may not exist */ }\n    try {\n      renameSync(staging, target)\n    } catch (error) {\n      try { renameSync(backup, target) } catch { /* keep the original error */ }\n      throw error\n    }\n    try { rmSync(backup, { recursive: true, force: true }) } catch { /* a locked old copy must not fail the install */ }\n  }",
   'bundled downgrade guard and atomic install',
 )
 
@@ -71,7 +71,7 @@ replaceOnce(
 
 replaceOnce(
   "  const bundles = manifest.dsh?.profile?.bundles\n  if (!Array.isArray(bundles) || bundles.includes(BUNDLED_FANG_PLUGIN)) return\n  bundles.push(BUNDLED_FANG_PLUGIN)\n  writeJson(manifestPath, manifest)",
-  "  // EB-06: a bundle declaration without a dependency is a half-install. The\n  // default-plugin bootstrap must see the dependency and skip the online add.\n  if (bundledVersion !== '') {\n    manifest.dependencies = manifest.dependencies ?? {}\n    manifest.dependencies[BUNDLED_FANG_PLUGIN] = bundledVersion\n  }\n  const bundles = manifest.dsh?.profile?.bundles\n  if (!Array.isArray(bundles)) {\n    manifest.dsh = manifest.dsh ?? {}\n    manifest.dsh.profile = manifest.dsh.profile ?? {}\n    manifest.dsh.profile.bundles = [BUNDLED_FANG_PLUGIN]\n  } else if (!bundles.includes(BUNDLED_FANG_PLUGIN)) {\n    bundles.push(BUNDLED_FANG_PLUGIN)\n  }\n  writeJson(manifestPath, manifest)\n  if (bundledVersion !== '') {\n    try {\n      writeJson(join(projectDir, 'bundle-provenance.json'), {\n        [BUNDLED_FANG_PLUGIN]: { version: bundledVersion, source: 'bundled', installedAt: new Date().toISOString() },\n      })\n    } catch { /* provenance is diagnostic; never block first window */ }\n  }",
+  "  // EB-06: a bundle declaration without a dependency is a half-install. The\n  // default-plugin bootstrap must see the dependency and skip the online add.\n  if (bundledVersion !== '') {\n    manifest.dependencies = manifest.dependencies ?? {}\n    manifest.dependencies[BUNDLED_FANG_PLUGIN] = bundledVersion\n  }\n  const bundles = manifest.dsh?.profile?.bundles\n  if (!Array.isArray(bundles)) {\n    manifest.dsh = manifest.dsh ?? {}\n    manifest.dsh.profile = manifest.dsh.profile ?? {}\n    manifest.dsh.profile.bundles = [BUNDLED_FANG_PLUGIN]\n  } else if (!bundles.includes(BUNDLED_FANG_PLUGIN)) {\n    bundles.push(BUNDLED_FANG_PLUGIN)\n  }\n  writeJson(manifestPath, manifest)\n  if (bundledVersion !== '') {\n    try {\n      writeJson(join(projectDir, 'bundle-provenance.json'), {\n        [BUNDLED_FANG_PLUGIN]: { version: bundledVersion, source: 'bundled', installedAt: new Date().toISOString() },\n      })\n    } catch { /* provenance is diagnostic; never block first window */ }\n  }\n  if (bundledVersion !== '') {\n    try { writeJson(join(projectDir, '.weng-bundled-fang.json'), { version: bundledVersion, installedAt: new Date().toISOString() }) } catch { /* marker is best effort */ }\n  }",
   'bundled dependency write',
 )
 
