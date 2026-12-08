@@ -12,11 +12,15 @@ const files = [
   path.join(process.cwd(), 'ci', 'launcher', 'macos', 'Launcher.html'),
   path.join(process.cwd(), 'ci', 'launcher', 'macos', 'build.sh'),
 ]
-const previous = /1\.3\.\d+/gu
+const previous = /1\.3\.\d+/u
 for (const file of files) {
   if (!fs.existsSync(file)) throw new Error(`launcher version: missing ${file}`)
   const text = fs.readFileSync(file, 'utf8')
-  if (!previous.test(text)) throw new Error(`launcher version: no 1.3.x label in ${file}`)
-  fs.writeFileSync(file, text.replace(previous, release.desktopVersion))
+  if (text.includes(release.desktopVersion)) {
+    console.log(`launcher version ${release.desktopVersion}: ${file} (already current)`)
+    continue
+  }
+  if (!previous.test(text)) throw new Error(`launcher version: no legacy label in ${file}`)
+  fs.writeFileSync(file, text.replace(/1\.3\.\d+/gu, release.desktopVersion))
   console.log(`launcher version ${release.desktopVersion}: ${file}`)
 }
