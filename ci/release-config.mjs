@@ -36,9 +36,6 @@ export function loadRelease(root = process.cwd()) {
   if (value.archiveMinGB < 1 || value.archiveMaxGB < value.archiveMinGB) {
     throw new Error('release.json: invalid archive range')
   }
-  if (value.fangPackageVersion !== value.desktopVersion) {
-    throw new Error('release.json: fangPackageVersion must equal desktopVersion')
-  }
   if (value.fangKernelVersion !== value.fangPackageVersion) {
     throw new Error('release.json: fangKernelVersion must equal fangPackageVersion')
   }

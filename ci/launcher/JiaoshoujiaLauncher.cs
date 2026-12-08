@@ -1,4 +1,4 @@
-// 脚手架+ v1.4.2 Launcher
+// 脚手架+ v1.4.3 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyFileVersion("1.4.3.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -540,10 +540,10 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new FixedSizeLauncherForm();
-        form.Text = "性能模式—启动器 v1.4.2";
+        form.Text = "性能模式—启动器 v1.4.3";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
-        // The approved design base is 1200x800 in 96-DPI units. v1.4.2 pins
+        // The approved design base is 1200x800 in 96-DPI units. v1.4.3 pins
         // the actual window to 800x600 and scales the base layout down uniformly.
         dpiScale = 1F;
         using (Graphics probeGraphics = form.CreateGraphics()) dpiScale = probeGraphics.DpiX / 96F;
@@ -649,7 +649,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.4.2 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.4.3 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -2209,7 +2209,7 @@ internal static class JiaoshoujiaLauncher
                 if (!ProbeHeap()) return;
                 item.HeapGB = Decimal.ToInt32(heapBox.Value);
                 // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled 1.4.2
+                // (for example an older bundle). Restart it so the bundled Fang 3.13.5
                 // plugin can publish the bridge and apply the selected mode.
                 modeBusy = true;
                 modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";

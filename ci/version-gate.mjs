@@ -53,9 +53,6 @@ if (packageVersion !== expectedFang) {
 if (kernelVersion !== expectedKernel) {
   fail(`Fang FANG_VERSION ${kernelVersion} != release.json ${expectedKernel}`);
 }
-if (expectedFang !== expectedDesktop) {
-  fail(`Fang package ${expectedFang} != desktop ${expectedDesktop}; keep one release identity`);
-}
 
 for (const [label, file, expected] of [
   ['fang-plugin.tgz', join(scriptDir, 'fang-plugin.tgz'), release.fangBundleSha256],
@@ -84,11 +81,8 @@ expectMatch(mainFile, /JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB/, 'main heap runtime li
 const hostFile = join(root, 'apps', 'desktop', 'src', 'host-process.ts');
 expectMatch(hostFile, /JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB/, 'host heap runtime limit');
 
-const heapPlanFile = join(pluginDir, 'src', 'lib', 'heap-plan.mjs');
-expectMatch(heapPlanFile, /JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB/, 'Fang heap runtime limit');
-expectMatch(heapPlanFile, /JIAOSHOUJIA_AVAILABLE_PHYSICAL_GB/, 'Fang available memory contract');
-const agentHeapFile = join(pluginDir, 'src', 'lib', 'agent-heap.mjs');
-expectMatch(agentHeapFile, /plan\.effectiveGB/, 'Fang fork heap clamp');
+const clientUpdateRow = join(recipeRoot, 'ci', 'client-update', 'ClientUpdateRow.tsx');
+ expectMatch(clientUpdateRow, /snapshot\.releases\.slice\(0, 3\)/, 'client update history preview');
 
 const projectManagerFile = join(root, 'apps', 'desktop', 'src', 'project-manager.ts');
 expectMatch(projectManagerFile, /manifest\.dependencies\[BUNDLED_FANG_PLUGIN\]/, 'bundled Fang dependency');
@@ -115,6 +109,9 @@ if (!/release\.upstreamCommit/.test(winYaml)) fail('build-windows.yml must pin u
 
 for (const [name, text] of [['build-windows.yml', winYaml], ['build-macos.yml', macYaml]]) {
   if (/ci\/apply-v\d/.test(text)) fail(`${name} must call ci/apply-release.mjs, not a versioned overlay`);
+  if (/normalize-fang-version|patch-fang-plugin|patch-fang-heap-contract/.test(text)) {
+    fail(`${name} must not modify the bundled Fang plugin`);
+  }
 }
 
 for (const file of ['publish-client.yml', 'publish-windows.yml']) {

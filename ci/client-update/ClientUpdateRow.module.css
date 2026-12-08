@@ -102,6 +102,20 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.historyMore {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-brand-primary, #0a59f7);
+  cursor: pointer;
+  background: none;
+}
+
+.historyMore:hover { text-decoration: underline; }
+
 .list {
   display: flex;
   flex-direction: column;

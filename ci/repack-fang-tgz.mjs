@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Rebuild ci/fang-plugin.tgz with one version identity and deterministic
-// modes. The tarball is a source artifact, so this script is run on a
-// maintainer machine before committing a bundle change.
+// Rebuild ci/fang-plugin.tgz with deterministic modes without changing the
+// plugin's own version or source. The tarball is a source artifact, so this
+// script is run on a maintainer machine before committing a bundle change.
 //
 // Usage:
 //   node ci/repack-fang-tgz.mjs --tgz ci/fang-plugin.tgz --tmp .tmp-fang \
@@ -36,13 +36,16 @@ if (!fs.existsSync(packageFile)) throw new Error(`repack: missing ${packageFile}
 if (!fs.existsSync(typesFile)) throw new Error(`repack: missing ${typesFile}`)
 
 const manifest = JSON.parse(fs.readFileSync(packageFile, 'utf8'))
-manifest.version = release.fangPackageVersion
-fs.writeFileSync(packageFile, `${JSON.stringify(manifest, null, 2)}\n`)
-let types = fs.readFileSync(typesFile, 'utf8')
-const pattern = /export const FANG_VERSION = '[^']*'/
-if (!pattern.test(types)) throw new Error('repack: FANG_VERSION declaration not found')
-types = types.replace(pattern, `export const FANG_VERSION = '${release.fangPackageVersion}'`)
-fs.writeFileSync(typesFile, types)
+if (manifest.version !== release.fangPackageVersion) {
+  throw new Error(`repack: package version ${manifest.version} != release.json ${release.fangPackageVersion}`)
+}
+const types = fs.readFileSync(typesFile, 'utf8')
+const pattern = /export const FANG_VERSION = '([^']*)'/
+const kernelVersion = pattern.exec(types)?.[1]
+if (kernelVersion === undefined) throw new Error('repack: FANG_VERSION declaration not found')
+if (kernelVersion !== release.fangKernelVersion) {
+  throw new Error(`repack: FANG_VERSION ${kernelVersion} != release.json ${release.fangKernelVersion}`)
+}
 
 const out = `${tgz}.new`
 await tar.create(

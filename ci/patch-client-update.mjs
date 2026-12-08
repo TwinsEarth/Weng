@@ -271,6 +271,8 @@ const zhBlock = `  'clientUpdate.title': '客户端更新',
   'clientUpdate.failed': '更新失败，请稍后重试。',
   'clientUpdate.urgent': '已超过 7 天未更新，且落后 3 个补丁版本',
   'clientUpdate.history': '历史版本（{count}）',
+  'clientUpdate.showAll': '展开其余 {count} 个版本',
+  'clientUpdate.showLess': '收起历史版本',
   'clientUpdate.latestTag': '最新',
   'clientUpdate.currentTag': '当前',`
 const enBlock = `  'clientUpdate.title': 'Client update',
@@ -284,6 +286,8 @@ const enBlock = `  'clientUpdate.title': 'Client update',
   'clientUpdate.failed': 'Update failed. Try again later.',
   'clientUpdate.urgent': 'More than 7 days behind, with 3 patch releases pending',
   'clientUpdate.history': 'Version history ({count})',
+  'clientUpdate.showAll': 'Show {count} older versions',
+  'clientUpdate.showLess': 'Collapse version history',
   'clientUpdate.latestTag': 'latest',
   'clientUpdate.currentTag': 'current',`
 const dictionary = [

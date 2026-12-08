@@ -99,14 +99,8 @@ jobs:
           Copy-Item ci/launcher/repair src/apps/desktop/launcher/repair -Recurse
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
-          node ci/normalize-fang-version.mjs src
-          if ($LASTEXITCODE -ne 0) { throw "Fang version normalize failed: $LASTEXITCODE" }
           node ci/patch-client-mode-pill.mjs src
           if ($LASTEXITCODE -ne 0) { throw "client mode pill patch failed: $LASTEXITCODE" }
-          node ci/patch-fang-plugin.mjs src
-          if ($LASTEXITCODE -ne 0) { throw "Fang plugin accel path patch failed: $LASTEXITCODE" }
-          node ci/patch-fang-heap-contract.mjs src
-          if ($LASTEXITCODE -ne 0) { throw "Fang heap contract patch failed: $LASTEXITCODE" }
           node ci/patch-default-plugins.mjs src
           if ($LASTEXITCODE -ne 0) { throw "default plugin bootstrap patch failed: $LASTEXITCODE" }
           node ci/patch-client-update.mjs src
@@ -237,7 +231,7 @@ jobs:
           }
           $types = Join-Path (Split-Path -LiteralPath $appExe) 'resources\fang-plugin\src\kernel\types.mjs'
           if (-not (Test-Path -LiteralPath $types)) { throw "Fang types.mjs missing: $types" }
-          if (-not (Select-String -LiteralPath $types -Pattern "FANG_VERSION = '$($release.fangPackageVersion)'" -Quiet)) {
+          if (-not (Select-String -LiteralPath $types -Pattern "FANG_VERSION = '$($release.fangKernelVersion)'" -Quiet)) {
             throw 'Fang kernel FANG_VERSION mismatch'
           }
           $archive = Join-Path (Split-Path -LiteralPath $appExe) 'archive\archive-instance.ps1'
@@ -341,7 +335,7 @@ jobs:
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --draft \
               --title "脚手架+ $tag — Windows" \
-              --notes "Windows 客户端新增“一键修复 DSH 客户端”：只读扫描、二次确认后执行可回滚修复，启动后监控崩溃；所有改动先进入 repair\\recycle 或生成 .bak-repair 备份。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
+              --notes "Windows 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5），直接使用 npm 原包，不再改写插件版本或源码；同时保留“一键修复 DSH 客户端”。安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
           fi
 
       - name: Upload release assets

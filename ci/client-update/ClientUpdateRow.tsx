@@ -53,6 +53,7 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<ClientUpdateProgress>()
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     if (api === undefined) return undefined
@@ -91,6 +92,8 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
   const status = latest === undefined || !available
     ? t('clientUpdate.latest')
     : t('clientUpdate.available', { version: latest.version, date: day(latest.publishedAt) })
+  const shownReleases = expanded ? snapshot.releases : snapshot.releases.slice(0, 3)
+  const hiddenReleases = snapshot.releases.length - shownReleases.length
 
   const run = (): void => {
     if (!available || latest === undefined || busy) return
@@ -124,7 +127,7 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
         <div className={css.history}>
           <div className={css.historyToggle}>{t('clientUpdate.history', { count: String(snapshot.releases.length) })}</div>
           <ul className={css.list}>
-            {snapshot.releases.map((release: ClientReleaseView) => (
+            {shownReleases.map((release: ClientReleaseView) => (
               <li key={release.version} className={css.item} data-current={release.version === current ? '' : undefined}>
                 <span className={css.version}>{release.version}</span>
                 {release.version === latest?.version ? <span className={css.tag}>{t('clientUpdate.latestTag')}</span> : null}
@@ -133,6 +136,18 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
               </li>
             ))}
           </ul>
+          {snapshot.releases.length > 3 ? (
+            <button
+              type="button"
+              className={css.historyMore}
+              aria-expanded={expanded}
+              onClick={() => { setExpanded(value => !value) }}
+            >
+              {expanded
+                ? t('clientUpdate.showLess')
+                : t('clientUpdate.showAll', { count: String(hiddenReleases) })}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

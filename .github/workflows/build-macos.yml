@@ -90,16 +90,11 @@ jobs:
           mkdir -p src/apps/desktop/launcher
           tar -xzf ci/fang-plugin.tgz -C src/apps/desktop
           tar -xzf ci/fang-web-entry.tgz -C src/apps/desktop
-          node ci/normalize-fang-version.mjs src
           node ci/patch-client-mode-pill.mjs src
-          node ci/patch-fang-plugin.mjs src
-          node ci/patch-fang-heap-contract.mjs src
           node ci/patch-default-plugins.mjs src
           node ci/patch-client-update.mjs src
           node ci/version-gate.mjs src
-          chmod +x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           bash ci/launcher/macos/build.sh src/apps/desktop/launcher
-          test -x src/apps/desktop/fang-plugin/native/darwin/weng-mode-helper
           test -d 'src/apps/desktop/launcher/性能模式—启动器.app'
           test -x 'src/apps/desktop/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器'
 
@@ -144,6 +139,8 @@ jobs:
         run: |
           set -euo pipefail
           version='${{ steps.release.outputs.version }}'
+          fang_version=$(node -e "const r=require('./ci/release.json');process.stdout.write(r.fangPackageVersion)")
+          fang_kernel=$(node -e "const r=require('./ci/release.json');process.stdout.write(r.fangKernelVersion)")
           root='src/apps/desktop/.desktop-build/targets/mac-arm64'
           dmg=$(find "$root/unsigned-artifacts" -maxdepth 1 -name '*.dmg' -print -quit)
           test -n "$dmg"
@@ -155,9 +152,8 @@ jobs:
           test -x "$app/Contents/MacOS/DeepSeek Harness"
           file "$app/Contents/MacOS/DeepSeek Harness" | grep -q 'arm64'
           test -f "$app/Contents/Resources/fang-plugin/package.json"
-          grep -q "\"version\": \"$version\"" "$app/Contents/Resources/fang-plugin/package.json"
-          grep -q "FANG_VERSION = '$version'" "$app/Contents/Resources/fang-plugin/src/kernel/types.mjs"
-          test -x "$app/Contents/Resources/fang-plugin/native/darwin/weng-mode-helper"
+          grep -q "\"version\": \"$fang_version\"" "$app/Contents/Resources/fang-plugin/package.json"
+          grep -q "FANG_VERSION = '$fang_kernel'" "$app/Contents/Resources/fang-plugin/src/kernel/types.mjs"
           test -f "$app/Contents/Resources/fang-web-entry/package.json"
           test -d "$app/Contents/Resources/launcher/性能模式—启动器.app"
           test -x "$app/Contents/Resources/launcher/性能模式—启动器.app/Contents/MacOS/性能模式—启动器"
@@ -244,7 +240,7 @@ jobs:
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --draft \
               --title "脚手架+ $tag" \
-              --notes "Windows 标题栏的“还原点”入口移入“应用”菜单。此 Release 由工作流创建为草稿，需人工审阅后发布。安装包与启动器均为 $VERSION。"
+              --notes "macOS 客户端自带最新版瓮城插件（@twinsearth/fang-dsh-plugin 3.13.5），不改造插件版本或源码；安装包与启动器均为 $VERSION。此 Release 由工作流创建为草稿，需人工审阅后发布。"
           fi
 
       - name: Upload release assets
