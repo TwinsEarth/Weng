@@ -1,5 +1,11 @@
 # 脚手架+（Weng）
 
+<p align="center">
+  <a href="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml"><img alt="CI" src="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml/badge.svg?branch=main&amp;label=CI"></a>
+  <a href="https://github.com/TwinsEarth/Weng/releases/latest"><img alt="Version" src="https://img.shields.io/github/v/release/TwinsEarth/Weng?label=version&amp;style=flat-square"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="Powered By DSH" src="https://img.shields.io/badge/Powered%20By-DSH-4B32C3?style=flat-square"></a>
+</p>
+
 替代 Windows / macOS 的生产宿主：OS 本体 + DSH 运行框架 + 隔离层，三位一体。
 
 ## v1.5.1 构建说明
