@@ -1,7 +1,7 @@
 # 脚手架+（Weng）
 
 <p align="center">
-  <a href="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml"><img alt="CI" src="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml/badge.svg?branch=main&amp;label=CI"></a>
+  <a href="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/TwinsEarth/Weng/build-windows.yml?branch=main&amp;label=CI&amp;style=flat-square"></a>
   <a href="https://github.com/TwinsEarth/Weng/releases/latest"><img alt="Version" src="https://img.shields.io/github/v/release/TwinsEarth/Weng?label=version&amp;style=flat-square"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="Powered By DSH" src="https://img.shields.io/badge/Powered%20By-DSH-4B32C3?style=flat-square"></a>
 </p>
