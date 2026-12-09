@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "desktopVersion": "1.5.3",
+  "desktopVersion": "1.5.5",
   "fangPackageVersion": "3.13.5",
   "fangKernelVersion": "3.13.5",
   "fangWebEntryVersion": "0.1.1",
@@ -8,7 +8,7 @@
   "fangWebEntrySha256": "eed8421e81725a4fb5e0cb6a19afc0e5357a69f5b67ba8640dcaffd23f95aa27",
   "coreVersion": "0.2.3-alpha.3",
   "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
-  "macosVersion": "1.5.3",
+  "macosVersion": "1.5.5",
   "hostHeapMinGB": 1,
   "hostHeapMaxGB": 16,
   "fangHeapMinGB": 1,

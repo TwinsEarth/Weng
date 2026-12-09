@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build 性能模式—启动器.app for 脚手架+ v1.5.3.
+# Build 性能模式—启动器.app for 脚手架+ v1.5.5.
 # Usage: bash ci/launcher/macos/build.sh [output-dir]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
