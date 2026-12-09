@@ -20,13 +20,16 @@ export interface ClientModeStatus {
   readonly [key: string]: unknown
 }
 
-export interface ClientModeController {
+export interface ClientModeBaseController {
   status(): ClientModeStatus
   initialize(): Promise<unknown>
-  applyStartupMode(): Promise<ClientModeStatus>
   setMode(mode: string): Promise<ClientModeStatus>
   cancel(): Promise<ClientModeStatus>
   dispose(): Promise<unknown>
+}
+
+export interface ClientModeController extends ClientModeBaseController {
+  applyStartupMode(): Promise<ClientModeStatus>
 }
 
 export interface ClientModeRuntime {
@@ -70,7 +73,7 @@ export function createClientModeRuntime(profile: string): ClientModeRuntime {
         appendFileSync(join(dataDir, 'audit.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), event, detail })}\n`)
       } catch { /* auditing must never block a mode change */ }
     },
-  }) as ClientModeController
+  }) as ClientModeBaseController
   const startupMode = ['standard', 'performance', 'hibernate'].includes(String(process.env.JIAOSHOUJIA_MODE))
     ? String(process.env.JIAOSHOUJIA_MODE)
     : ''
