@@ -95,17 +95,42 @@ if (!builderConfig.includes("to: 'client-mode/native'")) {
 }
 
 let ipc = read(ipcPath)
-if (!ipc.includes('dsh-desktop:dsh-mode-status')) {
-  ipc = replaceOnce(
-    ipc,
-    "  boot: 'dsh-desktop:boot',\n",
-    "  boot: 'dsh-desktop:boot',\n  dshModeStatus: 'dsh-desktop:dsh-mode-status',\n  dshModeSet: 'dsh-desktop:dsh-mode-set',\n  dshModeCancel: 'dsh-desktop:dsh-mode-cancel',\n",
-    'ipc mode channels',
-  )
+if (!ipc.includes('dsh-desktop:dsh-mode-launch-launcher')) {
+  if (!ipc.includes('dsh-desktop:dsh-mode-status')) {
+    ipc = replaceOnce(
+      ipc,
+      "  boot: 'dsh-desktop:boot',\n",
+      "  boot: 'dsh-desktop:boot',\n  dshModeStatus: 'dsh-desktop:dsh-mode-status',\n  dshModeSet: 'dsh-desktop:dsh-mode-set',\n  dshModeCancel: 'dsh-desktop:dsh-mode-cancel',\n  dshModeLaunchLauncher: 'dsh-desktop:dsh-mode-launch-launcher',\n",
+      'ipc mode channels',
+    )
+  } else {
+    ipc = replaceOnce(
+      ipc,
+      "  dshModeCancel: 'dsh-desktop:dsh-mode-cancel',\n",
+      "  dshModeCancel: 'dsh-desktop:dsh-mode-cancel',\n  dshModeLaunchLauncher: 'dsh-desktop:dsh-mode-launch-launcher',\n",
+      'ipc launcher channel',
+    )
+  }
 }
 write(ipcPath, ipc)
 
 let mainSource = read(mainPath)
+if (!mainSource.includes("import { spawn } from 'node:child_process'")) {
+  mainSource = replaceOnce(
+    mainSource,
+    "import { installFileActions } from './file-actions.ts'",
+    "import { spawn } from 'node:child_process'\nimport { installFileActions } from './file-actions.ts'",
+    'main child process import',
+  )
+}
+if (!mainSource.includes('existsSync')) {
+  mainSource = replaceOnce(
+    mainSource,
+    "import { mkdirSync } from 'node:fs'",
+    "import { existsSync, mkdirSync } from 'node:fs'",
+    'main fs import',
+  )
+}
 if (!mainSource.includes("from './client-mode/index.ts'")) {
   mainSource = replaceOnce(
     mainSource,
@@ -114,18 +139,37 @@ if (!mainSource.includes("from './client-mode/index.ts'")) {
     'main client mode import',
   )
 }
-if (!mainSource.includes('createClientModeRuntime(paths.profile)')) {
-  mainSource = replaceOnce(
-    mainSource,
-    '  const manager = new DesktopProjectManager(paths, resources)\n',
-    `  const manager = new DesktopProjectManager(paths, resources)
+if (!mainSource.includes('applyStartupMode')) {
+  if (!mainSource.includes('createClientModeRuntime(paths.profile)')) {
+    mainSource = replaceOnce(
+      mainSource,
+      '  const manager = new DesktopProjectManager(paths, resources)\n',
+      `  const manager = new DesktopProjectManager(paths, resources)
   const clientMode = createClientModeRuntime(paths.profile)
-  void clientMode.controller.initialize().catch((error: unknown) => {
+  void clientMode.controller.initialize()
+    .then(() => clientMode.controller.applyStartupMode())
+    .catch((error: unknown) => {
+      console.warn('Client mode initialization failed:', error)
+    })
+`,
+      'main client mode controller',
+    )
+  } else {
+    mainSource = replaceOnce(
+      mainSource,
+      `  void clientMode.controller.initialize().catch((error: unknown) => {
     console.warn('Client mode initialization failed:', error)
   })
 `,
-    'main client mode controller',
-  )
+      `  void clientMode.controller.initialize()
+    .then(() => clientMode.controller.applyStartupMode())
+    .catch((error: unknown) => {
+      console.warn('Client mode initialization failed:', error)
+    })
+`,
+      'main client mode startup mode',
+    )
+  }
 }
 if (!mainSource.includes('DESKTOP_IPC.dshModeStatus')) {
   const register = `  if (clientMode.controller.status().supported) {
@@ -164,6 +208,42 @@ if (!mainSource.includes('DESKTOP_IPC.dshModeStatus')) {
     '  installFileActions(assertMainApplication, () => hostUrl)\n',
     `  installFileActions(assertMainApplication, () => hostUrl)\n${register}`,
     'main client mode ipc',
+  )
+}
+if (!mainSource.includes('DESKTOP_IPC.dshModeLaunchLauncher')) {
+  const launchHandler = `    ipcMain.handle(DESKTOP_IPC.dshModeLaunchLauncher, (event, mode: unknown) => {
+      assertMainApplication(event)
+      if (process.platform !== 'win32') return { ok: false, error: 'unsupported-platform' }
+      if (mode !== 'performance' && mode !== 'hibernate') return { ok: false, error: 'invalid-mode' }
+      const launcher = app.isPackaged
+        ? join(process.resourcesPath, '..', '性能模式—启动器.exe')
+        : join(app.getAppPath(), 'launcher', '性能模式—启动器.exe')
+      if (!existsSync(launcher)) return { ok: false, error: 'launcher-missing' }
+      const quote = (value: string): string => String(value).replaceAll("'", "''")
+      const argumentsList = ["'--instance'", "'" + quote(process.env.JIAOSHOUJIA_INSTANCE_ID ?? '') + "'", "'--mode'", "'" + quote(String(mode)) + "'"].join(',')
+      const command = "Start-Process -FilePath '" + quote(launcher) + "' -ArgumentList @(" + argumentsList + ") -Verb RunAs"
+      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+      child.unref()
+      return { ok: true }
+    })
+`
+  mainSource = replaceOnce(
+    mainSource,
+    `    ipcMain.handle(DESKTOP_IPC.dshModeCancel, async (event) => {
+      assertMainApplication(event)
+      return await clientMode.controller.cancel()
+    })
+`,
+    `    ipcMain.handle(DESKTOP_IPC.dshModeCancel, async (event) => {
+      assertMainApplication(event)
+      return await clientMode.controller.cancel()
+    })
+${launchHandler}`,
+    'main mode launcher ipc',
   )
 }
 write(mainPath, mainSource)

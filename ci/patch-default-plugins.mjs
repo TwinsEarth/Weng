@@ -2,10 +2,11 @@
 // First-launch installation of the default third-party plugin set.
 //
 // The desktop profile is initialized without a package manager. This patch adds
-// a one-time, best-effort pinned `pnpm add <pkg>@<version>` bootstrap after the bundled
-// Fang fallback is copied, then reconciles dsh.profile.bundles from the
-// installed package manifests. A failed run never blocks Desktop startup and
-// is retried after one day.
+// a best-effort `pnpm add <pkg>@latest --save-exact` bootstrap after the
+// bundled Fang fallback is copied, then reconciles dsh.profile.bundles from the
+// installed package manifests. The runner is launched through Electron's Node
+// mode, so a packaged client does not relaunch itself instead of running pnpm.
+// A failed run never blocks Desktop startup and is retried after 30 minutes.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -39,7 +40,7 @@ replaceOnce(
 
 replaceOnce(
   "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'",
-  "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'\nconst DEFAULT_THIRD_PARTY_PLUGINS = [\n  '@twinsearth/fang-dsh-plugin',\n  '@twinsearth/w2m-dsh-plugin',\n  '@twinsearth/timemachine-dsh-plugin',\n  '@twinsearth/ai-prison-dsh-plugin',\n  '@twinsearth/dsh-2xray',\n  '@xmanrui/dsh-im',\n  'dshmarket',\n]\nconst DEFAULT_PLUGIN_VERSIONS: Record<string, string> = {\n  '@twinsearth/w2m-dsh-plugin': '3.10.0',\n  '@twinsearth/timemachine-dsh-plugin': '0.2.9',\n  '@twinsearth/ai-prison-dsh-plugin': '2.0.3',\n  '@twinsearth/dsh-2xray': '1.0.0',\n  '@xmanrui/dsh-im': '5.12.0',\n  'dshmarket': '1.86.1',\n}\nconst BUNDLED_PLUGIN = '@twinsearth/fang-dsh-plugin'\nconst DEFAULT_PLUGIN_STATE = '.weng-default-plugins.json'",
+  "const BUNDLED_FANG_ENTRY_RESOURCE = 'fang-web-entry'\nconst DEFAULT_THIRD_PARTY_PLUGINS = [\n  '@twinsearth/fang-dsh-plugin',\n  '@twinsearth/w2m-dsh-plugin',\n  '@twinsearth/timemachine-dsh-plugin',\n  '@twinsearth/ai-prison-dsh-plugin',\n  '@twinsearth/dsh-2xray',\n  '@xmanrui/dsh-im',\n  'dshmarket',\n]\nconst BUNDLED_PLUGIN = '@twinsearth/fang-dsh-plugin'\nconst DEFAULT_PLUGIN_STATE = '.weng-default-plugins.json'\nconst DEFAULT_PLUGIN_STATE_SCHEMA = 2",
   'default plugin list',
 )
 
@@ -89,6 +90,7 @@ function comparePackageVersions(left: string, right: string): number {
 }
 
 type DefaultPluginState = {
+  schema?: number
   completed?: boolean
   startedAt?: string
   installed?: string[]
@@ -107,6 +109,11 @@ function readDefaultPluginState(projectDir: string): DefaultPluginState {
 
 function defaultPluginEnv(runtime: { readonly node?: string; readonly nodeBin?: string; readonly pnpm?: string }): NodeJS.ProcessEnv {
   const env = { ...process.env }
+  // Packaged desktop points node at the Electron executable. Without this
+  // switch the detached runner starts a second client window instead of Node,
+  // leaving only the bundled Fang plugin installed. The runner's pnpm child
+  // inherits this variable, so it also executes pnpm.mjs with Node semantics.
+  env.ELECTRON_RUN_AS_NODE = '1'
   const key = process.platform === 'win32' ? 'Path' : 'PATH'
   const directories = [
     runtime.node === undefined ? '' : dirname(runtime.node),
@@ -165,19 +172,15 @@ const DEFAULT_PLUGIN_RUNNER = [
   'const fs = require("node:fs")',
   'const path = require("node:path")',
   'const { spawnSync } = require("node:child_process")',
-  'const [projectDir, node, pnpm, statePath, versionsJson, ...names] = process.argv.slice(2)',
+  'const [projectDir, node, pnpm, statePath, ...names] = process.argv.slice(2)',
   'const manifestPath = path.join(projectDir, "package.json")',
   'function readJson(file) { try { return JSON.parse(fs.readFileSync(file, "utf8")) } catch { return undefined } }',
   'function writeJson(file, value) { fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\\n") }',
-  'let versions = {}',
-  'try { versions = JSON.parse(versionsJson || "{}") } catch { versions = {} }',
   'const installed = []',
   'const failed = []',
   'for (const name of names) {',
-  '  const pinned = typeof versions[name] === "string" ? versions[name] : ""',
-  '  if (!pinned) { failed.push(name); console.warn("default plugin " + name + " has no pinned version; refusing @latest"); continue }',
-  '  const spec = name + "@" + pinned',
-  '  const result = spawnSync(node, [pnpm, "add", spec, "--save-exact", "--prefer-offline"], { cwd: projectDir, env: process.env, encoding: "utf8", timeout: 180000, windowsHide: true })',
+  '  const spec = name + "@latest"',
+  '  const result = spawnSync(node, [pnpm, "add", spec, "--save-exact"], { cwd: projectDir, env: process.env, encoding: "utf8", timeout: 180000, windowsHide: true })',
   '  if (result.status === 0) { installed.push(name) } else { failed.push(name); console.warn("default plugin " + name + " install failed: " + String(result.stderr || result.stdout || result.error || "").slice(-400)) }',
   '}',
   'const latest = readJson(manifestPath) || {}',
@@ -189,16 +192,17 @@ const DEFAULT_PLUGIN_RUNNER = [
   '  }',
   '  writeJson(manifestPath, latest)',
   '}',
-  'const next = { completed: failed.length === 0, installed, failed }',
-  'if (failed.length > 0) next.nextRetryAt = new Date(Date.now() + 86400000).toISOString()',
+  'const next = { schema: 2, completed: failed.length === 0, installed, failed }',
+  'if (failed.length > 0) next.nextRetryAt = new Date(Date.now() + 1800000).toISOString()',
   'writeJson(statePath, next)',
 ].join('\n')
 
 /**
  * Schedule the default third-party plugin bootstrap after the first window is
  * up. The runner is a detached Node process; the desktop main process never
- * blocks on pnpm. Bundled Fang is skipped entirely: its profile copy and
- * package.json dependency are written together by installBundledFangPlugin.
+ * blocks on pnpm. Missing plugins are retried on later launches. Bundled Fang
+ * is skipped entirely: its profile copy and package.json dependency are written
+ * together by installBundledFangPlugin.
  */
 function installDefaultThirdPartyPlugins(
   projectDir: string,
@@ -214,10 +218,6 @@ function installDefaultThirdPartyPlugins(
   } catch {
     return
   }
-  const state = readDefaultPluginState(projectDir)
-  if (state.completed === true) return
-  if (state.nextRetryAt !== undefined && Date.parse(state.nextRetryAt) > Date.now()) return
-  if (state.startedAt !== undefined && Date.now() - Date.parse(state.startedAt) < 60 * 60 * 1000) return
   const dependencies = manifest.dependencies ?? {}
   const pending: string[] = []
   for (const name of DEFAULT_THIRD_PARTY_PLUGINS) {
@@ -227,10 +227,19 @@ function installDefaultThirdPartyPlugins(
     if (declared !== undefined && installedVersion !== '' && installedVersion === declared) continue
     pending.push(name)
   }
+  const state = readDefaultPluginState(projectDir)
+  const schemaMatches = state.schema === DEFAULT_PLUGIN_STATE_SCHEMA
+  if (state.completed === true && schemaMatches && pending.length === 0) return
+  // v1.5.1 wrote a state file without a schema and could leave startedAt
+  // behind after a runner that never executed. A schema mismatch deliberately
+  // bypasses both locks so the fixed bootstrap runs once on upgrade.
+  if (schemaMatches && state.nextRetryAt !== undefined && Date.parse(state.nextRetryAt) > Date.now()) return
+  if (schemaMatches && state.startedAt !== undefined && Date.now() - Date.parse(state.startedAt) < 60 * 60 * 1000) return
   if (pending.length === 0) {
     reconcileDefaultBundles(projectDir, DEFAULT_THIRD_PARTY_PLUGINS)
     try {
       writeJson(join(projectDir, DEFAULT_PLUGIN_STATE), {
+        schema: DEFAULT_PLUGIN_STATE_SCHEMA,
         completed: true,
         installed: DEFAULT_THIRD_PARTY_PLUGINS,
         failed: [],
@@ -245,6 +254,7 @@ function installDefaultThirdPartyPlugins(
   try {
     writeFileSync(runnerPath, DEFAULT_PLUGIN_RUNNER, 'utf8')
     writeJson(statePath, {
+      schema: DEFAULT_PLUGIN_STATE_SCHEMA,
       completed: false,
       startedAt: new Date().toISOString(),
       pending,
@@ -253,6 +263,10 @@ function installDefaultThirdPartyPlugins(
     console.warn('desktop project: default plugin runner write failed', error)
     return
   }
+  let logFd = -1
+  try {
+    logFd = openSync(join(projectDir, '.weng-default-plugins.log'), 'a')
+  } catch { /* diagnostics must not block the install */ }
   try {
     const child = spawn(node, [
       runnerPath,
@@ -260,13 +274,12 @@ function installDefaultThirdPartyPlugins(
       node,
       pnpm,
       statePath,
-      JSON.stringify(DEFAULT_PLUGIN_VERSIONS),
       ...pending,
     ], {
       cwd: projectDir,
       env: defaultPluginEnv(runtime),
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', logFd >= 0 ? logFd : 'ignore', logFd >= 0 ? logFd : 'ignore'],
       windowsHide: true,
     })
     child.unref()
@@ -274,11 +287,16 @@ function installDefaultThirdPartyPlugins(
     console.warn('desktop project: default plugin runner spawn failed', error)
     try {
       writeJson(statePath, {
+        schema: DEFAULT_PLUGIN_STATE_SCHEMA,
         completed: false,
         failed: pending,
         nextRetryAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
       } satisfies DefaultPluginState)
     } catch { /* the next first-window attempt can still retry */ }
+  } finally {
+    if (logFd >= 0) {
+      try { closeSync(logFd) } catch { /* the child owns its duplicate */ }
+    }
   }
 }
 `

@@ -23,6 +23,7 @@ export interface ClientModeStatus {
 export interface ClientModeController {
   status(): ClientModeStatus
   initialize(): Promise<unknown>
+  applyStartupMode(): Promise<ClientModeStatus>
   setMode(mode: string): Promise<ClientModeStatus>
   cancel(): Promise<ClientModeStatus>
   dispose(): Promise<unknown>
@@ -70,7 +71,24 @@ export function createClientModeRuntime(profile: string): ClientModeRuntime {
       } catch { /* auditing must never block a mode change */ }
     },
   }) as ClientModeController
-  return { controller, dataDir, helperPath: executable }
+  const startupMode = ['standard', 'performance', 'hibernate'].includes(String(process.env.JIAOSHOUJIA_MODE))
+    ? String(process.env.JIAOSHOUJIA_MODE)
+    : ''
+  const controllerWithStartup: ClientModeController = {
+    status: () => controller.status(),
+    initialize: () => controller.initialize(),
+    applyStartupMode: async () => {
+      const current = controller.status()
+      if (startupMode === '' || !current.supported || (current.mode === startupMode && current.phase !== 'degraded')) {
+        return current
+      }
+      return await controller.setMode(startupMode)
+    },
+    setMode: (mode: string) => controller.setMode(mode),
+    cancel: () => controller.cancel(),
+    dispose: () => controller.dispose(),
+  }
+  return { controller: controllerWithStartup, dataDir, helperPath: executable }
 }
 
 export function unsupportedClientModeStatus(): ClientModeStatus {

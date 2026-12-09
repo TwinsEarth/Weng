@@ -18,6 +18,7 @@ interface ModeState {
   phase?: string
   supported?: boolean
   platform?: string
+  administrator?: boolean
   progress?: { done?: number; total?: number }
   error?: string
   detail?: string
@@ -190,7 +191,29 @@ export function installClientModePill(): void {
     }
   }
 
+  async function launchLauncher(target: DshMode): Promise<boolean> {
+    try {
+      const result = await ipcRenderer.invoke(DESKTOP_IPC.dshModeLaunchLauncher, target) as { ok?: boolean; error?: string }
+      if (result?.ok === true) {
+        showNote('需要管理员权限，已打开「性能模式—启动器」，请在启动器中确认切换。', 'info')
+        return true
+      }
+      showNote(`无法打开启动器：${result?.error || '未知错误'}`, 'bad')
+      return false
+    } catch (error) {
+      showNote(String((error as Error)?.message ?? error), 'bad')
+      return false
+    }
+  }
+
   async function commit(target: DshMode): Promise<void> {
+    if (state?.platform === 'win32' && target !== 'standard' && state.administrator !== true) {
+      busy = false
+      pending = ''
+      paint()
+      void launchLauncher(target)
+      return
+    }
     startPoll()
     try {
       const next = await ipcRenderer.invoke(DESKTOP_IPC.dshModeSet, target) as ModeState
@@ -199,6 +222,8 @@ export function installClientModePill(): void {
         showNote(`已切换到「${MODE_UI[target].label}」模式`, 'ok')
       } else if (next.error === 'cancelled') {
         showNote('已取消切换，模式未改变', 'info')
+      } else if (next.error === 'administrator-required') {
+        await launchLauncher(target)
       } else if (String(next.error ?? '').startsWith('auto-rollback:')) {
         showNote('切换失败，已自动回滚', 'bad')
       } else {

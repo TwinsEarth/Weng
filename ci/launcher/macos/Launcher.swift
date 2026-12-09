@@ -1,4 +1,4 @@
-// 脚手架+ macOS launcher (v1.5.1).
+// 脚手架+ macOS launcher (v1.5.2).
 // AppKit owns the window, instance configuration, process launch, heap probe and
 // the existing /fang/api/dsh-mode bridge. WKWebView only renders the design01
 // shell; every action crosses one JSON message handler.
@@ -8,7 +8,7 @@ import Foundation
 import Darwin
 
 private let productName = "脚手架+"
-private let launcherVersion = "1.5.1"
+private let launcherVersion = "1.5.2"
 private let exeName = "DeepSeek Harness"
 private let defaultHeapGB = 8
 private let defaultArchiveGB = 64
