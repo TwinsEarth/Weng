@@ -574,7 +574,7 @@ export async function cancelClientUpdate(): Promise<void> {
   job.relay?.abort()
   const ticket = job.relayTicket
   if (ticket !== undefined) {
-    job.relayTicket = undefined
+    delete job.relayTicket
     try {
       await net.fetch(`${RELAY_BASE_URL}/api/downloads/${encodeURIComponent(ticket)}/cancel`, {
         method: 'POST',
