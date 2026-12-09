@@ -1,5 +1,5 @@
 /** Client installer update row: public release history and a one-click download for the latest build. */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   ClientReleaseView, ClientUpdateBridge, ClientUpdateProgress, ClientUpdateSnapshot,
@@ -54,6 +54,7 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<ClientUpdateProgress>()
   const [expanded, setExpanded] = useState(false)
+  const cancelRef = useRef(false)
 
   useEffect(() => {
     if (api === undefined) return undefined
@@ -94,12 +95,29 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
     : t('clientUpdate.available', { version: latest.version, date: day(latest.publishedAt) })
   const shownReleases = expanded ? snapshot.releases : snapshot.releases.slice(0, 3)
   const hiddenReleases = snapshot.releases.length - shownReleases.length
+  const queued = busy && progress?.phase === 'queued'
+  const queueLabel = progress?.queuePosition === undefined
+    ? t('clientUpdate.relayConnecting')
+    : t('clientUpdate.queued', {
+      position: String(progress.queuePosition),
+      total: String(progress.queueTotal ?? 0),
+    })
 
   const run = (): void => {
+    if (queued) {
+      cancelRef.current = true
+      setBusy(false)
+      setFailed(false)
+      setProgress(undefined)
+      void api.cancel().catch(() => {})
+      return
+    }
     if (!available || latest === undefined || busy) return
     setBusy(true)
     setFailed(false)
-    void api.download(latest.version).catch(() => { setFailed(true) }).finally(() => { setBusy(false) })
+    void api.download(latest.version).catch(() => {
+      if (!cancelRef.current) setFailed(true)
+    }).finally(() => { setBusy(false); cancelRef.current = false })
   }
 
   return (
@@ -112,11 +130,29 @@ export function ClientUpdateRow({ t }: PropsLocale<'settings'>): ReactNode {
             {t('clientUpdate.current', { version: current })}
             {urgent ? ` · ${t('clientUpdate.urgent')}` : ''}
           </div>
+          {queued ? (
+            <div className={css.queue} role="status" aria-live="polite">
+              {t('clientUpdate.queueNotice', {
+                position: String(progress?.queuePosition ?? 0),
+                total: String(progress?.queueTotal ?? 0),
+              })}
+            </div>
+          ) : null}
         </div>
-        <button type="button" className={css.action} data-tone={tone} disabled={!available || busy} onClick={run}>
-          {busy && progress?.phase === 'downloading'
-            ? t('clientUpdate.downloading', { percent: progress.percent ?? 0 })
-            : buttonLabel}
+        <button
+          type="button"
+          className={css.action}
+          data-tone={tone}
+          disabled={!available || (busy && !queued)}
+          onClick={run}
+        >
+          {queued
+            ? queueLabel
+            : busy && progress?.phase === 'downloading'
+              ? t('clientUpdate.downloading', { percent: progress.percent ?? 0 })
+              : busy && progress?.phase === 'opening'
+                ? t('clientUpdate.opening')
+                : buttonLabel}
         </button>
       </div>
       {progress?.phase === 'downloading' ? (

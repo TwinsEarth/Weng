@@ -41,6 +41,12 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.queue {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-brand-primary, #0a59f7);
+}
+
 .action {
   flex: none;
   min-width: 112px;

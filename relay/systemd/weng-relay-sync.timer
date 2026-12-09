@@ -1,0 +1,14 @@
+[Unit]
+Description=Three daily Weng installer syncs (03:03, 12:12, 18:18 Asia/Shanghai)
+Requires=weng-relay-sync.service
+
+[Timer]
+OnCalendar=*-*-* 03:03:00 Asia/Shanghai
+OnCalendar=*-*-* 12:12:00 Asia/Shanghai
+OnCalendar=*-*-* 18:18:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=0
+Unit=weng-relay-sync.service
+
+[Install]
+WantedBy=timers.target

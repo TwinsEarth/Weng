@@ -39,7 +39,7 @@ if (!ipc.includes('clientUpdatesList')) {
   ipc = replaceOnce(
     ipc,
     "  updatesPresentation: 'dsh-desktop:updates-presentation',\n",
-    "  updatesPresentation: 'dsh-desktop:updates-presentation',\n  clientUpdatesList: 'dsh-desktop:client-updates-list',\n  clientUpdatesDownload: 'dsh-desktop:client-updates-download',\n  clientUpdatesProgress: 'dsh-desktop:client-updates-progress',\n",
+    "  updatesPresentation: 'dsh-desktop:updates-presentation',\n  clientUpdatesList: 'dsh-desktop:client-updates-list',\n  clientUpdatesDownload: 'dsh-desktop:client-updates-download',\n  clientUpdatesCancel: 'dsh-desktop:client-updates-cancel',\n  clientUpdatesProgress: 'dsh-desktop:client-updates-progress',\n",
     'IPC channel names',
   )
 }
@@ -73,10 +73,13 @@ export interface ClientUpdateSnapshot {
 
 /** One-click installer download feedback. */
 export interface ClientUpdateProgress {
-  readonly phase: 'downloading' | 'opening' | 'error'
+  readonly phase: 'downloading' | 'queued' | 'opening' | 'error'
   readonly version: string
   readonly percent?: number
   readonly message?: string
+  readonly source?: 'github' | 'relay'
+  readonly queuePosition?: number
+  readonly queueTotal?: number
 }
 
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
@@ -94,6 +97,7 @@ if (!ipc.includes('readonly clientUpdates:')) {
   readonly clientUpdates: {
     list(): Promise<ClientUpdateSnapshot>
     download(version: string): Promise<void>
+    cancel(): Promise<void>
     subscribe(listener: (state: ClientUpdateProgress) => void): () => void
   }
 }`,
@@ -119,6 +123,7 @@ if (!preload.includes('clientUpdates:')) {
     clientUpdates: {
       list: () => ipcRenderer.invoke(DESKTOP_IPC.clientUpdatesList) as Promise<import('./ipc.ts').ClientUpdateSnapshot>,
       download: version => ipcRenderer.invoke(DESKTOP_IPC.clientUpdatesDownload, version) as Promise<void>,
+      cancel: () => ipcRenderer.invoke(DESKTOP_IPC.clientUpdatesCancel) as Promise<void>,
       subscribe(listener) {
         const handle = (_event: Electron.IpcRendererEvent, state: import('./ipc.ts').ClientUpdateProgress): void => { listener(state) }
         ipcRenderer.on(DESKTOP_IPC.clientUpdatesProgress, handle)
@@ -137,7 +142,7 @@ if (!mainSource.includes("from './client-update.ts'")) {
   mainSource = replaceOnce(
     mainSource,
     "import { DesktopBackgroundNotice } from './background-notice.ts'",
-    "import { DesktopBackgroundNotice } from './background-notice.ts'\nimport { downloadClientUpdate, listClientUpdates } from './client-update.ts'",
+    "import { DesktopBackgroundNotice } from './background-notice.ts'\nimport { cancelClientUpdate, downloadClientUpdate, listClientUpdates } from './client-update.ts'",
     'main import',
   )
 }
@@ -162,6 +167,10 @@ if (!mainSource.includes('DESKTOP_IPC.clientUpdatesList')) {
       report({ phase: 'error', version, message: error instanceof Error ? error.message : String(error) })
       throw error
     }
+  })
+  ipcMain.handle(DESKTOP_IPC.clientUpdatesCancel, async (event) => {
+    assertProductSender(event)
+    await cancelClientUpdate()
   })
 `
   mainSource = replaceOnce(
@@ -241,16 +250,20 @@ export interface ClientUpdateSnapshot {
 
 /** One-click installer download feedback. */
 export interface ClientUpdateProgress {
-  readonly phase: 'downloading' | 'opening' | 'error'
+  readonly phase: 'downloading' | 'queued' | 'opening' | 'error'
   readonly version: string
   readonly percent?: number
   readonly message?: string
+  readonly source?: 'github' | 'relay'
+  readonly queuePosition?: number
+  readonly queueTotal?: number
 }
 
 /** Public installer bridge exposed by the Electron preload. */
 export interface ClientUpdateBridge {
   list(): Promise<ClientUpdateSnapshot>
   download(version: string): Promise<void>
+  cancel(): Promise<void>
   subscribe(listener: (state: ClientUpdateProgress) => void): () => void
 }
 `
@@ -268,6 +281,10 @@ const zhBlock = `  'clientUpdate.title': '客户端更新',
   'clientUpdate.available': '可更新到 {version} · 发布于 {date}',
   'clientUpdate.updateTo': '更新到 {version}',
   'clientUpdate.downloading': '正在下载 {percent}%',
+  'clientUpdate.queued': '排队中 {position}/{total}',
+  'clientUpdate.queueNotice': '服务器带宽有限，正在排队中，队列位置 {position}/{total} 人',
+  'clientUpdate.relayConnecting': '正在连接备用服务器…',
+  'clientUpdate.opening': '正在打开安装包…',
   'clientUpdate.failed': '更新失败，请稍后重试。',
   'clientUpdate.urgent': '已超过 7 天未更新，且落后 3 个补丁版本',
   'clientUpdate.history': '历史版本（{count}）',
@@ -283,6 +300,10 @@ const enBlock = `  'clientUpdate.title': 'Client update',
   'clientUpdate.available': 'Version {version} available · released {date}',
   'clientUpdate.updateTo': 'Update to {version}',
   'clientUpdate.downloading': 'Downloading {percent}%',
+  'clientUpdate.queued': 'Queued {position}/{total}',
+  'clientUpdate.queueNotice': 'Server bandwidth is limited. You are in the queue at position {position}/{total}.',
+  'clientUpdate.relayConnecting': 'Connecting to the backup server…',
+  'clientUpdate.opening': 'Opening installer…',
   'clientUpdate.failed': 'Update failed. Try again later.',
   'clientUpdate.urgent': 'More than 7 days behind, with 3 patch releases pending',
   'clientUpdate.history': 'Version history ({count})',

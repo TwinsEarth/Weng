@@ -1,0 +1,25 @@
+[Unit]
+Description=Weng backup installer relay
+Documentation=https://fleet.geefish.cn/weng-relay/health
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=weng-relay
+Group=weng-relay
+ExecStart=/usr/bin/python3 /opt/weng-relay/server.py --config /etc/weng-relay/config.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/weng-relay
+StateDirectory=weng-relay
+StateDirectoryMode=0750
+MemoryMax=768M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

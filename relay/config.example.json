@@ -1,0 +1,11 @@
+{
+  "host": "127.0.0.1",
+  "port": 8088,
+  "data_dir": "/var/lib/weng-relay",
+  "public_base_url": "https://fleet.geefish.cn/weng-relay",
+  "max_active": 5,
+  "daily_limit": 3,
+  "queue_ttl_seconds": 1800,
+  "active_timeout_seconds": 120,
+  "ticket_ttl_seconds": 21600
+}

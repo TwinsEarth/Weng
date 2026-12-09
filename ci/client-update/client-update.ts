@@ -1,17 +1,25 @@
 /** Signed-out client installer discovery and one-click download from public GitHub Releases. */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { app, net, shell } from 'electron'
+import { app, dialog, net, shell } from 'electron'
 
 const RELEASES_URL = 'https://api.github.com/repos/TwinsEarth/Weng/releases?per_page=30'
 const RELEASE_HOST = 'github.com'
 const RELEASE_PATH = '/TwinsEarth/Weng/releases/download/'
+const RELAY_BASE_URL = 'https://fleet.geefish.cn/weng-relay'
+const RELAY_PATH = '/weng-relay/'
 const CACHE_TTL_MS = 5 * 60 * 1000
+const BLOCKED_AFTER_MS = 60 * 1000
+const SLOW_AFTER_MS = 10 * 60 * 1000
+const FAILURE_WINDOW_MS = 10 * 60 * 1000
+const MAX_ATTEMPTS = 3
+const RELAY_POLL_MS = 2000
+const DAILY_LIMIT = 3
 
 /** One installer attached to a public release and usable on this host. */
 export interface ClientReleaseAsset {
@@ -40,10 +48,13 @@ export interface ClientUpdateSnapshot {
 
 /** Download progress emitted to every product window. */
 export interface ClientUpdateProgress {
-  readonly phase: 'downloading' | 'opening' | 'error'
+  readonly phase: 'downloading' | 'queued' | 'opening' | 'error'
   readonly version: string
   readonly percent?: number
   readonly message?: string
+  readonly source?: 'github' | 'relay'
+  readonly queuePosition?: number
+  readonly queueTotal?: number
 }
 
 interface GithubAsset {
@@ -62,7 +73,19 @@ interface GithubRelease {
   readonly assets?: unknown
 }
 
+type RelayPayload = Record<string, unknown>
+
+interface DownloadJob {
+  readonly github: AbortController
+  cancelled: boolean
+  relay?: AbortController
+  relayTicket?: string
+  relayPromise?: Promise<void>
+  relayStarted: boolean
+}
+
 let cache: { readonly at: number; readonly value: ClientUpdateSnapshot } | undefined
+let activeJob: DownloadJob | undefined
 
 function semverParts(version: string): readonly number[] | undefined {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u.exec(version)
@@ -91,8 +114,25 @@ function isAllowedAssetUrl(value: string): boolean {
   }
 }
 
+function isAllowedRelayUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.hostname === 'fleet.geefish.cn' && url.pathname.startsWith(RELAY_PATH)
+  } catch {
+    return false
+  }
+}
+
 function isSha256Digest(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/iu.test(value)
+}
+
+function integer(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
 }
 
 async function sha256File(file: string): Promise<string> {
@@ -161,9 +201,83 @@ export async function listClientUpdates(): Promise<ClientUpdateSnapshot> {
   return value
 }
 
+function abortError(): Error {
+  const error = new Error('client update: aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortError())
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function readRelayPayload(response: Response): Promise<RelayPayload> {
+  try {
+    const value: unknown = await response.json()
+    return value !== null && typeof value === 'object' ? value as RelayPayload : {}
+  } catch {
+    return {}
+  }
+}
+
+async function getClientId(): Promise<string> {
+  const file = join(app.getPath('userData'), 'weng-client-id')
+  try {
+    const value = (await readFile(file, 'utf8')).trim()
+    if (/^[A-Za-z0-9-]{8,64}$/u.test(value)) return value
+  } catch {
+    // First run, or the file was removed.
+  }
+  const value = randomUUID()
+  await writeFile(file, value, { mode: 0o600 })
+  return value
+}
+
+function platformKey(): 'win-x64' | 'mac-arm64' {
+  if (process.platform === 'win32') return 'win-x64'
+  if (process.platform === 'darwin' && process.arch === 'arm64') return 'mac-arm64'
+  throw new Error('client update: unsupported platform')
+}
+
+async function showFallbackDialog(reason: 'blocked' | 'slow' | 'failures'): Promise<boolean> {
+  const message = reason === 'blocked'
+    ? '目前网络被墙，是否切换腾讯云备用服务器下载更新。'
+    : '目前网络不佳，是否切换腾讯云备用服务器下载更新。'
+  const result = await dialog.showMessageBox({
+    type: 'warning',
+    title: '脚手架+ 自动更新',
+    message,
+    buttons: ['确认', '取消'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return result.response === 0
+}
+
 /**
  * Download the exact installer attached to a listed version and hand it to the OS.
  * The caller cannot supply a URL; every byte comes from the validated release cache.
+ * GitHub is tried first; a small relay is offered if the connection is blocked,
+ * slow, or fails three times within ten minutes.
  * @param version - Version the user saw in the settings row.
  * @param report - Progress sink for the renderer.
  */
@@ -171,6 +285,7 @@ export async function downloadClientUpdate(
   version: string,
   report: (progress: ClientUpdateProgress) => void,
 ): Promise<void> {
+  if (activeJob !== undefined) throw new Error('client update: another download is already running')
   const snapshot = await listClientUpdates()
   const release = snapshot.releases.find(candidate => candidate.version === version)
   if (release === undefined) throw new Error('client update: the requested version is no longer listed')
@@ -179,10 +294,119 @@ export async function downloadClientUpdate(
   await mkdir(directory, { recursive: true })
   const target = join(directory, release.asset.name)
   await rm(target, { force: true })
-  report({ phase: 'downloading', version, percent: 0 })
+  const job: DownloadJob = { github: new AbortController(), cancelled: false, relayStarted: false }
+  activeJob = job
+  const progress = { received: 0, total: release.asset.size }
+  let blockedAsked = false
+  let slowAsked = false
+  let promptOpen = false
+  let firstFailureAt = 0
+  let keepTarget = false
+
+  const startRelay = (): Promise<void> => {
+    if (job.relayPromise !== undefined) return job.relayPromise
+    if (job.cancelled) return Promise.reject(abortError())
+    job.relayStarted = true
+    job.github.abort()
+    report({ phase: 'queued', version, source: 'relay', message: '正在连接腾讯云备用服务器…' })
+    const promise = downloadFromRelay(release, version, job, report)
+    job.relayPromise = promise
+    return promise
+  }
+
+  const askFallback = async (reason: 'blocked' | 'slow' | 'failures'): Promise<void> => {
+    if (promptOpen || job.relayStarted || job.cancelled) return
+    promptOpen = true
+    try {
+      const accepted = await showFallbackDialog(reason)
+      if (accepted) await startRelay()
+    } finally {
+      promptOpen = false
+    }
+  }
+
+  const blockedTimer = setTimeout(() => {
+    if (progress.received === 0 && !blockedAsked && !job.cancelled) {
+      blockedAsked = true
+      void askFallback('blocked').catch(() => {})
+    }
+  }, BLOCKED_AFTER_MS)
+  const slowTimer = setTimeout(() => {
+    const ratio = progress.total > 0 ? progress.received / progress.total : (progress.received === 0 ? 0 : 1)
+    if (ratio < 0.1 && !slowAsked && !job.cancelled) {
+      slowAsked = true
+      void askFallback('slow').catch(() => {})
+    }
+  }, SLOW_AFTER_MS)
+
+  try {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (job.relayPromise !== undefined) {
+        await job.relayPromise
+        keepTarget = true
+        return
+      }
+      progress.received = 0
+      progress.total = release.asset.size
+      try {
+        await downloadFromGithub(release, version, target, job.github.signal, report, (received, total) => {
+          progress.received = received
+          progress.total = total > 0 ? total : release.asset.size
+        })
+        keepTarget = true
+        await openInstaller(target, version, report)
+        return
+      } catch (error) {
+        if (job.relayPromise !== undefined) {
+          await job.relayPromise
+          keepTarget = true
+          return
+        }
+        if (job.cancelled || isAbortError(error)) throw error
+        if (firstFailureAt === 0) firstFailureAt = Date.now()
+        if (attempt < MAX_ATTEMPTS) {
+          await delay(1500, job.github.signal)
+          continue
+        }
+        if (Date.now() - firstFailureAt <= FAILURE_WINDOW_MS) {
+          await askFallback('failures')
+          if (job.relayPromise !== undefined) {
+            await job.relayPromise
+            keepTarget = true
+            return
+          }
+        }
+        throw error
+      }
+    }
+  } catch (error) {
+    if (job.relayPromise !== undefined && !job.cancelled) {
+      await job.relayPromise
+      keepTarget = true
+      return
+    }
+    throw error
+  } finally {
+    clearTimeout(blockedTimer)
+    clearTimeout(slowTimer)
+    if (!keepTarget) await rm(target, { force: true })
+    if (activeJob === job) activeJob = undefined
+  }
+}
+
+async function downloadFromGithub(
+  release: ClientReleaseView,
+  version: string,
+  target: string,
+  signal: AbortSignal,
+  report: (progress: ClientUpdateProgress) => void,
+  onProgress: (received: number, total: number) => void,
+): Promise<void> {
+  report({ phase: 'downloading', version, percent: 0, source: 'github' })
   const response = await net.fetch(release.asset.url, {
     headers: { 'User-Agent': 'jiaoshoujia-plus-client-update' },
     redirect: 'follow',
+    signal,
   })
   if (!response.ok || response.body === null) {
     throw new Error(`client update: download failed with HTTP ${String(response.status)}`)
@@ -193,14 +417,20 @@ export async function downloadClientUpdate(
   const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream)
   body.on('data', (chunk: Buffer) => {
     received += chunk.length
+    onProgress(received, total)
     if (total <= 0) return
     const percent = Math.min(100, Math.floor(received * 100 / total))
     if (percent !== lastPercent) {
       lastPercent = percent
-      report({ phase: 'downloading', version, percent })
+      report({ phase: 'downloading', version, percent, source: 'github' })
     }
   })
-  await pipeline(body, createWriteStream(target, { mode: 0o600 }))
+  try {
+    await pipeline(body, createWriteStream(target, { mode: 0o600 }))
+  } catch (error) {
+    await rm(target, { force: true })
+    throw error
+  }
   const written = await stat(target)
   if (release.asset.size > 0 && written.size !== release.asset.size) {
     await rm(target, { force: true })
@@ -213,9 +443,145 @@ export async function downloadClientUpdate(
       throw new Error('client update: downloaded installer SHA-256 does not match the GitHub asset digest')
     }
   }
+}
+
+async function downloadFromRelay(
+  release: ClientReleaseView,
+  version: string,
+  job: DownloadJob,
+  report: (progress: ClientUpdateProgress) => void,
+): Promise<void> {
+  const relay = new AbortController()
+  job.relay = relay
+  const clientId = await getClientId()
+  const createResponse = await net.fetch(`${RELAY_BASE_URL}/api/downloads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'jiaoshoujia-plus-client-update' },
+    body: JSON.stringify({ version, platform: platformKey(), arch: process.arch, clientId }),
+    signal: relay.signal,
+  })
+  let payload = await readRelayPayload(createResponse)
+  if (createResponse.status === 429) {
+    const used = integer(payload.used) ?? DAILY_LIMIT
+    const limit = integer(payload.limit) ?? DAILY_LIMIT
+    throw new Error(`每日下载次数已用完 ${used}/${limit} 次`)
+  }
+  if (!createResponse.ok) {
+    throw new Error(text(payload.message) ?? `client update: relay request failed with HTTP ${String(createResponse.status)}`)
+  }
+  const ticketId = text(payload.id)
+  if (ticketId === undefined) throw new Error('client update: relay did not return a ticket')
+  job.relayTicket = ticketId
+
+  while (true) {
+    const state = text(payload.state)
+    if (state === 'active' || state === 'downloading') break
+    if (state === 'cancelled' || state === 'expired' || state === 'limit') {
+      throw new Error(text(payload.message) ?? 'client update: relay ticket is no longer active')
+    }
+    const position = integer(payload.position)
+    const total = integer(payload.total)
+    report({
+      phase: 'queued',
+      version,
+      source: 'relay',
+      ...(position === undefined ? {} : { queuePosition: position }),
+      ...(total === undefined ? {} : { queueTotal: total }),
+      message: position === undefined ? '正在排队…' : `排队位置 ${String(position)}/${String(total ?? 0)} 人`,
+    })
+    await delay(RELAY_POLL_MS, relay.signal)
+    const statusResponse = await net.fetch(`${RELAY_BASE_URL}/api/downloads/${encodeURIComponent(ticketId)}`, {
+      headers: { 'User-Agent': 'jiaoshoujia-plus-client-update' },
+      signal: relay.signal,
+    })
+    payload = await readRelayPayload(statusResponse)
+    if (!statusResponse.ok) {
+      throw new Error(text(payload.message) ?? `client update: relay status failed with HTTP ${String(statusResponse.status)}`)
+    }
+  }
+
+  const fileUrl = text(payload.fileUrl)
+  if (fileUrl === undefined || !isAllowedRelayUrl(fileUrl)) {
+    throw new Error('client update: relay returned an invalid download URL')
+  }
+  if (text(payload.asset) !== release.asset.name) {
+    throw new Error('client update: relay returned a different installer')
+  }
+  const expectedSize = integer(payload.size) ?? release.asset.size
+  const expectedSha = text(payload.sha256)
+  if (expectedSha === undefined || !/^[a-f0-9]{64}$/iu.test(expectedSha)) {
+    throw new Error('client update: relay returned an invalid SHA-256')
+  }
+
+  const directory = join(app.getPath('temp'), 'weng-client-updates')
+  await mkdir(directory, { recursive: true })
+  const target = join(directory, release.asset.name)
+  await rm(target, { force: true })
+  report({ phase: 'downloading', version, percent: 0, source: 'relay' })
+  const response = await net.fetch(fileUrl, {
+    headers: { 'User-Agent': 'jiaoshoujia-plus-client-update' },
+    signal: relay.signal,
+  })
+  if (!response.ok || response.body === null) {
+    throw new Error(`client update: relay download failed with HTTP ${String(response.status)}`)
+  }
+  const total = expectedSize > 0 ? expectedSize : Number(response.headers.get('content-length') ?? 0)
+  let received = 0
+  let lastPercent = -1
+  const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream)
+  body.on('data', (chunk: Buffer) => {
+    received += chunk.length
+    if (total <= 0) return
+    const percent = Math.min(100, Math.floor(received * 100 / total))
+    if (percent !== lastPercent) {
+      lastPercent = percent
+      report({ phase: 'downloading', version, percent, source: 'relay' })
+    }
+  })
+  try {
+    await pipeline(body, createWriteStream(target, { mode: 0o600 }))
+  } catch (error) {
+    await rm(target, { force: true })
+    throw error
+  }
+  const written = await stat(target)
+  if (expectedSize > 0 && written.size !== expectedSize) {
+    await rm(target, { force: true })
+    throw new Error('client update: relay installer size does not match')
+  }
+  const actualDigest = await sha256File(target)
+  if (actualDigest !== `sha256:${expectedSha.toLowerCase()}`) {
+    await rm(target, { force: true })
+    throw new Error('client update: relay installer SHA-256 does not match')
+  }
+  await openInstaller(target, version, report)
+}
+
+async function openInstaller(target: string, version: string, report: (progress: ClientUpdateProgress) => void): Promise<void> {
   report({ phase: 'opening', version, percent: 100 })
   const failure = await shell.openPath(target)
   if (failure !== '') throw new Error(`client update: could not open the installer: ${failure}`)
   // The Windows installer waits for the running application to exit; the DMG stays mounted for a manual copy.
   if (process.platform === 'win32') setTimeout(() => { app.quit() }, 1200)
+}
+
+/** Abort an in-flight GitHub or relay download and release a relay queue ticket. */
+export async function cancelClientUpdate(): Promise<void> {
+  const job = activeJob
+  if (job === undefined) return
+  job.cancelled = true
+  job.github.abort()
+  job.relay?.abort()
+  const ticket = job.relayTicket
+  if (ticket !== undefined) {
+    job.relayTicket = undefined
+    try {
+      await net.fetch(`${RELAY_BASE_URL}/api/downloads/${encodeURIComponent(ticket)}/cancel`, {
+        method: 'POST',
+        headers: { 'User-Agent': 'jiaoshoujia-plus-client-update' },
+      })
+    } catch {
+      // The server reaps abandoned tickets; cancellation is best effort.
+    }
+  }
 }
