@@ -587,6 +587,17 @@ export function createDshModeController(options = {}) {
     if (role !== 'mother') return { ...status(), ok: false, error: 'mother-only' }
     if (!supported) return { ...status(), ok: false, error: 'helper-unavailable' }
     if (busy) return { ...status(), ok: false, error: 'operation-in-progress' }
+    // Reject a Windows elevation-required change before mutating the state
+    // machine. v1.5.1 failed inside the try block, rolled the state back to
+    // standard and marked it degraded; the next click then retried standard
+    // instead of reaching hibernate.
+    if (platform === 'win32' && target !== 'standard') {
+      try {
+        if (!(await refreshAdministrator())) return { ...status(), ok: false, error: 'administrator-required' }
+      } catch (error) {
+        return { ...status(), ok: false, error: error?.code ?? 'administrator-check-failed' }
+      }
+    }
     busy = true
     cancelRequested = false
     const operationId = randomUUID()
@@ -604,7 +615,8 @@ export function createDshModeController(options = {}) {
       if (state.lastError === 'journal-unreadable' || state.lastError === 'state-unreadable') throw errorFrom(state.lastError)
       // Windows 的休眠/性能需要管理员；macOS 的 SIGSTOP 与 best-effort nice
       // 对同用户进程无需 root，不能因为非管理员就直接拒绝。
-      if (platform === 'win32' && target !== 'standard' && !(await refreshAdministrator())) throw errorFrom('administrator-required')
+      // The Windows administrator preflight runs before busy/persist so a
+      // non-elevated request never degrades the state machine.
       const restored = await replayJournal()
       if (!restored.ok) throw errorFrom('previous-mode-restore-failed', JSON.stringify(restored.failed), { restored })
       lastSuspendedCount = 0

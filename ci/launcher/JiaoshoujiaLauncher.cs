@@ -1,4 +1,4 @@
-// 脚手架+ v1.5.1 Launcher
+// 脚手架+ v1.5.2 Launcher
 // Build:
 //   csc.exe /nologo /target:winexe /platform:x64 /optimize+ /out:性能模式—启动器.exe JiaoshoujiaLauncher.cs
 //     /win32icon:性能模式—启动器.ico
@@ -19,6 +19,7 @@ using System.Management;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -26,8 +27,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("性能模式—启动器")]
 [assembly: AssemblyDescription("脚手架+ 性能模式启动器")]
 [assembly: AssemblyProduct("脚手架+")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyFileVersion("1.5.2.0")]
 
 internal static class JiaoshoujiaLauncher
 {
@@ -485,6 +486,7 @@ internal static class JiaoshoujiaLauncher
     private static bool modeBusy;
     private static bool modeSyncBusy;
     private static string requestedInstance = "";
+    private static string requestedMode = "";
     private static string configWarning = "";
 
     [STAThread]
@@ -498,9 +500,12 @@ internal static class JiaoshoujiaLauncher
         {
             if (string.Equals(args[i], "--instance", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 requestedInstance = (args[i + 1] ?? "").Trim();
+            else if (string.Equals(args[i], "--mode", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                requestedMode = NormalizeMode(args[i + 1]);
         }
         LoadInstances();
         mainForm = BuildWindow();
+        mainForm.Shown += delegate { ApplyRequestedMode(); };
         Application.Run(mainForm);
     }
 
@@ -540,10 +545,10 @@ internal static class JiaoshoujiaLauncher
     private static Form BuildWindow()
     {
         Form form = new FixedSizeLauncherForm();
-        form.Text = "性能模式—启动器 v1.5.1";
+        form.Text = "性能模式—启动器 v1.5.2";
         form.AutoScaleMode = AutoScaleMode.None;
         form.FormBorderStyle = FormBorderStyle.None;
-        // The approved design base is 1200x800 in 96-DPI units. v1.5.1 pins
+        // The approved design base is 1200x800 in 96-DPI units. v1.5.2 pins
         // the actual window to 800x600 and scales the base layout down uniformly.
         dpiScale = 1F;
         using (Graphics probeGraphics = form.CreateGraphics()) dpiScale = probeGraphics.DpiX / 96F;
@@ -649,7 +654,7 @@ internal static class JiaoshoujiaLauncher
         logoIconBox.Controls.Add(logoIcon);
         logoName = MakeLabel("DSH Launcher", SideTextColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoName);
-        logoVersion = MakeLabel("v1.5.1 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
+        logoVersion = MakeLabel("v1.5.2 · Desktop", SideSubColor, ContentAlignment.MiddleLeft);
         logoPanel.Controls.Add(logoVersion);
 
         navGrid = new TableLayoutPanel();
@@ -2191,76 +2196,97 @@ internal static class JiaoshoujiaLauncher
         }
     }
 
+    private static void ApplyRequestedMode()
+    {
+        if (modeBusy || list == null || list.Items.Count == 0) return;
+        string target = NormalizeMode(requestedMode);
+        if (string.IsNullOrEmpty(requestedMode)) return;
+        requestedMode = "";
+        if (list.SelectedItems.Count == 0)
+        {
+            list.Items[0].Selected = true;
+            list.Items[0].Focused = true;
+        }
+        SetStatus("启动器收到模式切换请求，正在应用：" + ModeLabel(target) + "。");
+        SwitchMode(target);
+    }
+
+    private static bool IsElevated()
+    {
+        try
+        {
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    private static void RelaunchElevated(string instanceName, string target)
+    {
+        try
+        {
+            ProcessStartInfo start = new ProcessStartInfo(Application.ExecutablePath);
+            start.UseShellExecute = true;
+            start.Verb = "runas";
+            start.Arguments = "--instance " + QuoteArg(instanceName) + " --mode " + QuoteArg(NormalizeMode(target));
+            Process.Start(start);
+            Application.Exit();
+        }
+        catch (Exception failure)
+        {
+            MessageBox.Show("切换「" + ModeLabel(target) + "」需要管理员权限，但启动器提权失败：\n" + failure.Message,
+                ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private static void SwitchMode(string mode)
     {
         if (modeBusy || list.SelectedItems.Count == 0) return;
+        string target = NormalizeMode(mode);
         Instance item = (Instance)list.SelectedItems[0].Tag;
-        LauncherBridge bridge = ReadBridge(item.Name);
-        if (bridge == null)
+        if (target != "standard" && !IsElevated())
         {
-            item.Mode = NormalizeMode(mode);
-            SaveInstances();
-            UpdateInstanceRow(item);
-            ApplyModeButtons(item.Mode);
-            string instanceName = item.Name;
-            int runningPid = FindRunningMainPid(item);
-            if (runningPid > 0)
-            {
-                if (!ProbeHeap()) return;
-                item.HeapGB = Decimal.ToInt32(heapBox.Value);
-                // The client is running but its plugin did not publish a bridge
-                // (for example an older bundle). Restart it so the bundled Fang 3.13.5
-                // plugin can publish the bridge and apply the selected mode.
-                modeBusy = true;
-                modeStatusLabel.Text = "未读取到模式桥接，正在重启主程序并切换到「" + ModeLabel(mode) + "」…";
-                SetStatus("正在重启主程序以应用模式：" + ModeLabel(mode) + "。");
-                System.Threading.ThreadPool.QueueUserWorkItem(delegate
-                {
-                    RestartForMode(instanceName, mode, runningPid);
-                });
-                return;
-            }
-            // No client is running: start the selected instance with the target
-            // mode, then wait for its bridge and apply it once the host is ready.
-            if (!ProbeHeap()) return;
-            item.HeapGB = Decimal.ToInt32(heapBox.Value);
+            modeStatusLabel.Text = "需要管理员权限，正在以管理员身份重新打开启动器…";
+            RelaunchElevated(item.Name, target);
+            return;
+        }
+        if (!ProbeHeap()) return;
+        item.HeapGB = Decimal.ToInt32(heapBox.Value);
+        item.Mode = target;
+        SaveInstances();
+        UpdateInstanceRow(item);
+        ApplyModeButtons(target);
+        int runningPid = FindRunningMainPid(item);
+        if (runningPid > 0)
+        {
             modeBusy = true;
-            modeStatusLabel.Text = "未检测到运行中的客户端，正在启动并切换到「" + ModeLabel(mode) + "」…";
-            SetStatus("正在启动实例 " + instanceName + "，应用模式：" + ModeLabel(mode) + "。");
-            try
-            {
-                StartInstance(item);
-            }
-            catch (Exception failure)
-            {
-                modeBusy = false;
-                modeStatusLabel.Text = "启动失败：" + failure.Message;
-                SetStatus("启动失败：" + failure.Message);
-                return;
-            }
+            modeStatusLabel.Text = "正在以管理员身份重启主程序并切换到「" + ModeLabel(target) + "」…";
+            SetStatus("正在重启主程序以应用模式：" + ModeLabel(target) + "。");
+            string instanceName = item.Name;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
-                StartForMode(instanceName, mode);
+                RestartForMode(instanceName, target, runningPid);
             });
             return;
         }
         modeBusy = true;
-        ApplyModeButtons(item.Mode);
-        modeStatusLabel.Text = "正在切换到「" + ModeLabel(mode) + "」…";
-        string runningInstance = item.Name;
-        int bridgePid = bridge.Pid;
-        System.Threading.ThreadPool.QueueUserWorkItem(delegate
+        modeStatusLabel.Text = "正在以管理员身份启动主程序并应用「" + ModeLabel(target) + "」…";
+        SetStatus("正在启动实例 " + item.Name + "，应用模式：" + ModeLabel(target) + "。");
+        try
         {
-            int status;
-            string json = HttpJson("POST", bridge.Origin + "/fang/api/dsh-mode", bridge.Token,
-                "{\"mode\":\"" + NormalizeMode(mode) + "\"}", out status);
-            if (mainForm == null || mainForm.IsDisposed) return;
-            try
-            {
-                mainForm.BeginInvoke(new Action(delegate { FinishModeSwitch(runningInstance, mode, json, status, bridgePid); }));
-            }
-            catch { modeBusy = false; }
-        });
+            Process started = StartInstance(item);
+            int pid = started == null ? 0 : started.Id;
+            if (pid > 0) StartRepairMonitor(item, pid);
+            modeStatusLabel.Text = "已启动主程序并请求「" + ModeLabel(target) + "」模式；右下角按钮会按真实状态更新。";
+            SetStatus("已启动实例 " + item.Name + "（PID " + (pid > 0 ? pid.ToString(CultureInfo.InvariantCulture) : "?") +
+                "），模式：" + ModeLabel(target) + "。");
+        }
+        catch (Exception failure)
+        {
+            modeStatusLabel.Text = "启动失败：" + failure.Message;
+            SetStatus("启动失败：" + failure.Message);
+        }
+        finally { modeBusy = false; }
     }
 
     private static void StartForMode(string instanceName, string target)
@@ -2331,6 +2357,8 @@ internal static class JiaoshoujiaLauncher
             System.Threading.Thread.Sleep(800);
             Instance item = Find(instanceName);
             if (item == null) throw new InvalidOperationException("实例配置已被删除。");
+            item.Mode = NormalizeMode(target);
+            SaveInstances();
             Process started = StartInstance(item);
             if (started == null) throw new InvalidOperationException("无法启动主程序。");
             int startedPid = started.Id;
@@ -2339,15 +2367,10 @@ internal static class JiaoshoujiaLauncher
                 System.Threading.Thread.Sleep(8000);
                 StartRepairMonitor(item, startedPid);
             });
-            LauncherBridge bridge = WaitForBridge(instanceName, 45000);
-            if (bridge == null) throw new InvalidOperationException("主程序重启后未在 45 秒内就绪。");
-            int status;
-            string json = HttpJson("POST", bridge.Origin + "/fang/api/dsh-mode", bridge.Token,
-                "{\"mode\":\"" + NormalizeMode(target) + "\"}", out status);
-            string modeError = JsonString(json, "error");
-            if (status < 200 || status >= 300 || !string.IsNullOrEmpty(modeError))
-                throw new InvalidOperationException("重启后重新应用模式失败：" +
-                    (string.IsNullOrEmpty(modeError) ? "HTTP " + status.ToString(CultureInfo.InvariantCulture) : modeError));
+            // The client applies JIAOSHOUJIA_MODE during startup. The old
+            // /fang/api/dsh-mode bridge route was removed from Fang 3.13.5, so
+            // waiting for it here would report a false failure after a
+            // successful elevated restart.
         }
         catch (Exception failure)
         {
@@ -2370,7 +2393,6 @@ internal static class JiaoshoujiaLauncher
         {
             modeStatusLabel.Text = "已切换到「" + ModeLabel(target) + "」并重启主程序；右下角按钮会按真实状态更新。";
             SetStatus("模式切换完成并已重启主程序：" + ModeLabel(target) + "。");
-            SyncModeStatus();
             return;
         }
         modeStatusLabel.Text = "模式已切换，但重启主程序失败：" + error + "；请手动重启客户端。";
@@ -2381,29 +2403,14 @@ internal static class JiaoshoujiaLauncher
     {
         if (modeBusy || modeSyncBusy || list == null || list.SelectedItems.Count == 0) return;
         Instance item = (Instance)list.SelectedItems[0].Tag;
-        LauncherBridge bridge = ReadBridge(item.Name);
-        if (bridge == null)
-        {
-            int runningPid = FindRunningMainPid(item);
-            modeStatusLabel.Text = runningPid > 0
-                ? "检测到主程序正在运行，但尚未读取到模式桥接；点击上方模式按钮将重启并应用。"
-                : "未检测到运行中的客户端；点击上方模式按钮将启动客户端并应用。";
-            return;
-        }
-        modeSyncBusy = true;
-        string instanceName = item.Name;
-        System.Threading.ThreadPool.QueueUserWorkItem(delegate
-        {
-            int status;
-            string json = HttpJson("GET", bridge.Origin + "/fang/api/dsh-mode", bridge.Token, null, out status);
-            if (mainForm == null || mainForm.IsDisposed) return;
-            try
-            {
-                mainForm.BeginInvoke(new Action(delegate { ApplyModeStatus(instanceName, json, status); }));
-            }
-            catch { }
-            finally { modeSyncBusy = false; }
-        });
+        // The client-owned controller exposes status through Electron IPC only.
+        // Fang 3.13.5 removed /fang/api/dsh-mode, so querying that route here
+        // would overwrite a successful switch with a 404 error. Keep the
+        // launcher's requested mode and let the client pill show live state.
+        int runningPid = FindRunningMainPid(item);
+        modeStatusLabel.Text = runningPid > 0
+            ? "当前记录：" + ModeLabel(item.Mode) + "；点击上方按钮会以管理员身份重启并应用。"
+            : "未检测到运行中的客户端；点击上方按钮会以管理员身份启动并应用。";
     }
 
     private static void ApplyModeStatus(string instanceName, string json, int status)
