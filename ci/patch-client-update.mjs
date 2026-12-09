@@ -29,6 +29,7 @@ function replaceOnce(text, from, to, label) {
 // reviewed local implementation.
 fs.mkdirSync(path.join(appDir, 'src'), { recursive: true })
 fs.copyFileSync(path.join(sourceDir, 'client-update.ts'), path.join(appDir, 'src', 'client-update.ts'))
+fs.copyFileSync(path.join(sourceDir, 'install-handoff.ts'), path.join(appDir, 'src', 'install-handoff.ts'))
 fs.copyFileSync(path.join(sourceDir, 'ClientUpdateRow.tsx'), path.join(settingsDir, 'client', 'ClientUpdateRow.tsx'))
 fs.copyFileSync(path.join(sourceDir, 'ClientUpdateRow.module.css'), path.join(settingsDir, 'client', 'ClientUpdateRow.module.css'))
 

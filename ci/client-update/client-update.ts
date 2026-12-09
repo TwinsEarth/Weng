@@ -1,12 +1,14 @@
 /** Signed-out client installer discovery and one-click download from public GitHub Releases. */
 
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, dialog, net, shell } from 'electron'
+import { installerProcessName, WINDOWS_HANDOFF_SCRIPT, windowsHandoffArgs } from './install-handoff.ts'
 
 const RELEASES_URL = 'https://api.github.com/repos/TwinsEarth/Weng/releases?per_page=30'
 const RELEASE_HOST = 'github.com'
@@ -273,6 +275,36 @@ async function showFallbackDialog(reason: 'blocked' | 'slow' | 'failures'): Prom
   return result.response === 0
 }
 
+/** Persistent installer directory; unlike %TEMP%, it survives until the user installs. */
+function updateDirectory(): string {
+  return join(app.getPath('userData'), 'updates')
+}
+
+/** A previously verified download can be reused after the user chooses "稍后". */
+async function installerReady(target: string, size: number): Promise<boolean> {
+  try {
+    const info = await stat(target)
+    return info.isFile() && info.size > 0 && (size <= 0 || info.size === size)
+  } catch {
+    return false
+  }
+}
+
+/** Wait until the detached helper confirms it has started. */
+async function waitForFile(target: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const info = await stat(target)
+      if (info.isFile()) return
+    } catch {
+      // The helper has not written the marker yet.
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 100) })
+  }
+  throw new Error('安装交接脚本未能在超时前启动')
+}
+
 /**
  * Download the exact installer attached to a listed version and hand it to the OS.
  * The caller cannot supply a URL; every byte comes from the validated release cache.
@@ -290,9 +322,13 @@ export async function downloadClientUpdate(
   const release = snapshot.releases.find(candidate => candidate.version === version)
   if (release === undefined) throw new Error('client update: the requested version is no longer listed')
   if (compareVersions(version, snapshot.currentVersion) <= 0) throw new Error('client update: the requested version is not newer')
-  const directory = join(app.getPath('temp'), 'weng-client-updates')
+  const directory = updateDirectory()
   await mkdir(directory, { recursive: true })
   const target = join(directory, release.asset.name)
+  if (await installerReady(target, release.asset.size)) {
+    await promptInstaller(target, version, report)
+    return
+  }
   await rm(target, { force: true })
   const job: DownloadJob = { github: new AbortController(), cancelled: false, relayStarted: false }
   activeJob = job
@@ -354,7 +390,7 @@ export async function downloadClientUpdate(
           progress.total = total > 0 ? total : release.asset.size
         })
         keepTarget = true
-        await openInstaller(target, version, report)
+        await promptInstaller(target, version, report)
         return
       } catch (error) {
         if (job.relayPromise !== undefined) {
@@ -513,7 +549,7 @@ async function downloadFromRelay(
     throw new Error('client update: relay returned an invalid SHA-256')
   }
 
-  const directory = join(app.getPath('temp'), 'weng-client-updates')
+  const directory = updateDirectory()
   await mkdir(directory, { recursive: true })
   const target = join(directory, release.asset.name)
   await rm(target, { force: true })
@@ -554,15 +590,79 @@ async function downloadFromRelay(
     await rm(target, { force: true })
     throw new Error('client update: relay installer SHA-256 does not match')
   }
-  await openInstaller(target, version, report)
+  await promptInstaller(target, version, report)
 }
 
-async function openInstaller(target: string, version: string, report: (progress: ClientUpdateProgress) => void): Promise<void> {
+async function promptInstaller(target: string, version: string, report: (progress: ClientUpdateProgress) => void): Promise<void> {
   report({ phase: 'opening', version, percent: 100 })
-  const failure = await shell.openPath(target)
-  if (failure !== '') throw new Error(`client update: could not open the installer: ${failure}`)
-  // The Windows installer waits for the running application to exit; the DMG stays mounted for a manual copy.
-  if (process.platform === 'win32') setTimeout(() => { app.quit() }, 1200)
+  const result = await dialog.showMessageBox({
+    type: 'info',
+    title: '脚手架+ 自动更新',
+    message: `${version} 安装包已下载完成。`,
+    detail: `安装包位置：\n${target}\n\n“立即安装”会先完全退出客户端，再启动安装程序，避免安装器检测到客户端仍在运行而中止。`,
+    buttons: ['立即安装', '打开所在文件夹', '稍后'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  })
+  if (result.response === 1) {
+    shell.showItemInFolder(target)
+    return
+  }
+  if (result.response !== 0) return
+  if (process.platform !== 'win32') {
+    const failure = await shell.openPath(target)
+    if (failure !== '') await showInstallerFailure(target, failure)
+    return
+  }
+  try {
+    await launchInstallerAfterExit(target)
+  } catch (error) {
+    await showInstallerFailure(target, error instanceof Error ? error.message : String(error))
+    return
+  }
+  // Let the IPC reply leave the main process before the windows disappear.
+  setTimeout(() => { app.exit(0) }, 300)
+}
+
+/** Start a detached Windows helper that waits for this client to exit, then installs. */
+async function launchInstallerAfterExit(target: string): Promise<void> {
+  const directory = dirname(target)
+  const script = join(directory, 'install-after-exit.ps1')
+  const ready = join(directory, 'install-after-exit.ready')
+  await rm(ready, { force: true })
+  await writeFile(script, WINDOWS_HANDOFF_SCRIPT, 'utf8')
+  const child = spawn('powershell.exe', windowsHandoffArgs(script, target, installerProcessName(process.execPath), ready), {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+  await new Promise<void>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('spawn', () => { resolve() })
+  })
+  try {
+    await waitForFile(ready, 10_000)
+  } catch (error) {
+    child.kill()
+    throw error
+  }
+  child.unref()
+}
+
+/** Automatic launch failed: keep the client alive and expose the installer folder. */
+async function showInstallerFailure(target: string, reason: string): Promise<void> {
+  const result = await dialog.showMessageBox({
+    type: 'error',
+    title: '脚手架+ 自动更新',
+    message: '无法自动启动安装程序。',
+    detail: `原因：${reason}\n\n安装包位置：\n${target}\n\n可以打开所在文件夹后手动安装。`,
+    buttons: ['打开所在文件夹', '关闭'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  if (result.response === 0) shell.showItemInFolder(target)
 }
 
 /** Abort an in-flight GitHub or relay download and release a relay queue ticket. */

@@ -84,6 +84,10 @@ expectMatch(hostFile, /JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB/, 'host heap runtime li
 const clientUpdateRow = join(recipeRoot, 'ci', 'client-update', 'ClientUpdateRow.tsx');
  expectMatch(clientUpdateRow, /snapshot\.releases\.slice\(0, 3\)/, 'client update history preview');
 
+const installerNsh = join(root, 'apps', 'desktop', 'scripts', 'installer.nsh');
+expectAbsent(installerNsh, /\$\{If\} \$\{isUpdated\}\s*\n\s*StrCpy \$R1 0/, 'installer update-only process wait');
+expectMatch(installerNsh, /\$R1 >= 40/, 'installer process wait budget');
+
 const projectManagerFile = join(root, 'apps', 'desktop', 'src', 'project-manager.ts');
 expectMatch(projectManagerFile, /manifest\.dependencies\[BUNDLED_FANG_PLUGIN\]/, 'bundled Fang dependency');
 expectMatch(projectManagerFile, /bundle-provenance\.json/, 'bundled Fang provenance');

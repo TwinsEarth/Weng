@@ -87,6 +87,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "bundled plugin patch failed: $LASTEXITCODE" }
           node ci/apply-release.mjs src
           if ($LASTEXITCODE -ne 0) { throw "release overlay failed: $LASTEXITCODE" }
+          node ci/patch-installer-wait.mjs src
+          if ($LASTEXITCODE -ne 0) { throw "installer wait patch failed: $LASTEXITCODE" }
           node ci/apply-heap-contract.mjs src
           if ($LASTEXITCODE -ne 0) { throw "heap contract failed: $LASTEXITCODE" }
           if (-not (Select-String -Path src\apps\desktop\src\main.ts -Pattern 'JIAOSHOUJIA_INSTANCE_ID' -Quiet)) {
@@ -109,6 +111,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "version gate failed: $LASTEXITCODE" }
           Copy-Item ci/env.windows src/apps/desktop/.env.windows
           git -C src status --porcelain
+
+      - name: Test update handoff
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test ci/tests/client-update-handoff.test.mjs ci/tests/installer-wait.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "update handoff tests failed: $LASTEXITCODE" }
 
       - name: Compile launcher (WinForms, x64)
         shell: pwsh

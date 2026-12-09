@@ -2,21 +2,21 @@
 
 <p align="center">
   <a href="https://github.com/TwinsEarth/Weng/actions/workflows/build-windows.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/TwinsEarth/Weng/build-windows.yml?branch=main&amp;label=CI&amp;style=flat-square"></a>
-  <a href="https://github.com/TwinsEarth/Weng/releases/latest"><img alt="Version" src="https://img.shields.io/badge/version-v1.5.2-blue?style=flat-square"></a>
+  <a href="https://github.com/TwinsEarth/Weng/releases/latest"><img alt="Version" src="https://img.shields.io/badge/version-v1.5.3-blue?style=flat-square"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="Powered By DSH" src="https://img.shields.io/badge/Powered%20By-DSH-4B32C3?style=flat-square"></a>
 </p>
 
 替代 Windows / macOS 的生产宿主：OS 本体 + DSH 运行框架 + 隔离层，三位一体。
 
-## v1.5.2 构建说明
+## v1.5.3 构建说明
 
 本仓库只保存构建配方，不复制上游源码。版本、堆范围、归档范围与上游提交统一由 `ci/release.json` 提供；工作流和补丁从这里取值，不再各自写死。
 
 - 上游：`deepseek-ai/deepseek-harness`，固定提交 `841f76d3c51966375ebed9b25512ebce4ac02079`（Electron 桌面端），内核 `0.2.3-alpha.3`。
-- 版本身份：桌面 `1.5.2`；随包瓮城插件 `@twinsearth/fang-dsh-plugin@3.13.5`（npm 原包，不改造版本号或源码）。
+- 版本身份：桌面 `1.5.3`；随包瓮城插件 `@twinsearth/fang-dsh-plugin@3.13.5`（npm 原包，不改造版本号或源码）。
 - 模式控制：三态 helper 由客户端独立携带（二进制在 `ci/client-mode/native/`，源码在 `ci/helper-src/`），构建后进入 `resources/client-mode/native/`；不再从 `fang-plugin/native/` 读取，也不向插件目录写入 helper。
 - 补丁：`ci/patches/0001-jiaoshoujia-plus-branding.patch`（品牌与实例隔离）
-  - 产品名 `脚手架+`，主程序 `DeepSeek Harness.exe`，启动器 `性能模式—启动器.exe`，安装包 `脚手架Plus-1.5.2-win-x64-unsigned.exe`
+  - 产品名 `脚手架+`，主程序 `DeepSeek Harness.exe`，启动器 `性能模式—启动器.exe`，安装包 `脚手架Plus-1.5.3-win-x64-unsigned.exe`
   - 应用清单 `requestedExecutionLevel=asInvoker`，默认普通权限启动并保留 Chromium 沙箱；安装器按用户安装
   - 实例隔离：`JIAOSHOUJIA_INSTANCE_ID` → `%APPDATA%\@Weng-ai\dsh-desktop\instances\<id>`；默认 `DSH_HOME` 为 `%APPDATA%\@Weng-ai\dsh-desktop\dsh-home`。启动器配置单独存放在 `%APPDATA%\脚手架+\launcher\instances.tsv`
   - Host 堆契约：启动器 UI 与 `main.ts` / `host-process.ts` 统一为 **1–16 GiB**，启动前用随包 Node 探测真实 `heap_size_limit`；`JIAOSHOUJIA_RUNTIME_HEAP_LIMIT_GB` 被主进程和 Host 子进程消费，超出实测上限的请求不会静默生效

@@ -79,6 +79,7 @@ jobs:
           git -C src apply --verbose ../ci/patches/0002-v1.2.3-naming.patch
           git -C src apply --verbose ../ci/patches/0003-bundled-fang-plugin.patch
           node ci/apply-release.mjs src
+          node ci/patch-installer-wait.mjs src
           node ci/apply-heap-contract.mjs src
           grep -q 'JIAOSHOUJIA_INSTANCE_ID' src/apps/desktop/src/main.ts
 
